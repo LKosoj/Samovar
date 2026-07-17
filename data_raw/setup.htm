@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="ru">
+
+<head>
+  <meta charset='utf-8'>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Cache-Control" content="no-cache">
+  <link rel="shortcut icon" href="favicon.ico" type="image/x-icon" />
+<link rel="stylesheet" href="style.css">
+<title>Самовар</title>
+
+  <script src="app.js"></script>
+  <script>
+    function sendbutton (command) {
+      return SamovarApp.sendCommand(command).then(function (ok) {
+        if (!ok) alert('Команда не принята.');
+        return ok;
+      });
+    };
+
+    async function set_program () {
+      try {
+        var result = await SamovarApp.postProgram(document.forms.setupform);
+        if (!result.ok) {
+          alert(result.err || 'Программа не принята.');
+          return;
+        }
+        alert('Программа сохранена.');
+      } catch (e) {
+        alert('Ошибка сети: ' + e);
+      }
+    };
+
+    HTMLElement.prototype.serialize = function() {
+      var obj = {};
+      var elements = this.querySelectorAll("input[type='text'], input[type='color'], input[type='checkbox'], input[type='range'], select");
+      for (var i = 0; i < elements.length; ++i) {
+        var element = elements[i];
+        var name = element.name;
+        var value = element.value;
+        if (element.type == 'checkbox') value = element.checked;
+
+        if (name) {
+          obj[name] = value;
+        }
+      }
+      return JSON.stringify(obj);
+    }
+
+    function loadFile (e) {
+      var file = e;
+      var reader = new FileReader();
+      reader.onload = function() {
+        var data = JSON.parse(reader.result);
+        mapJson(data);
+      };
+      reader.readAsText(file, "UTF-8");
+    }
+
+    function mapJson (data) {
+      var inputs = Array.prototype.slice.call(document.querySelectorAll('form input, form select'));
+
+      for( var i = 0; i < inputs.length; i++){ 
+        if ( inputs[i].name === "StepperStepMl") { 
+            inputs.splice(i, 1); 
+        }
+      }
+      Object.keys(data).map(function(dataItem) {
+        inputs.map(function(inputItem) {
+          if (inputItem.name === dataItem && inputItem.type == 'checkbox') {inputItem.checked = data[dataItem]; return true;}
+          return (inputItem.name === dataItem) ? (inputItem.value = data[dataItem]) : false;
+        });
+      });
+    }
+
+    function SaveFormToFile (form) {
+      var filename, text;
+      filename = 'samovarbackup.txt';
+      //  text = getJson(document.getElementById('setupform'));
+      text = document.querySelector("form").serialize();
+
+      var pom = document.createElement('a');
+      pom.setAttribute('href', 'data:text/plain;charset=utf-8,' + encodeURIComponent(text));
+      pom.setAttribute('download', filename);
+
+      pom.style.display = 'none';
+      document.body.appendChild(pom);
+
+      pom.click();
+
+      document.body.removeChild(pom);
+    }
+
+    function rescanSensors () {
+      sendbutton('rescands').then(function (ok) {
+        if (ok) setTimeout(function () { location.reload(); }, 1000);
+      });
+    }
+
+    const setupNumericSchema = [
+      { name: 'mode', integer: true, min: 0, max: 6 },
+      { name: 'DistTemp', min: 0, max: 150 },
+      { name: 'DistTimeF', integer: true, min: 0, max: 255 },
+      { name: 'ColDiam', min: 0.1, max: 10 },
+      { name: 'ColHeight', min: 0.01, max: 10 },
+      { name: 'PackDens', integer: true, min: 0, max: 100 },
+      { name: 'MaxPressureValue', min: 0, max: 10000 },
+      { name: 'DeltaSteamTemp', min: -1000, max: 1000 },
+      { name: 'SetSteamTemp', min: 0, max: 150 },
+      { name: 'SteamDelay', integer: true, min: 0, max: 65535 },
+      { name: 'DeltaPipeTemp', min: -1000, max: 1000 },
+      { name: 'SetPipeTemp', min: 0, max: 150 },
+      { name: 'PipeDelay', integer: true, min: 0, max: 65535 },
+      { name: 'DeltaWaterTemp', min: -1000, max: 1000 },
+      { name: 'SetWaterTemp', min: 0, max: 150 },
+      { name: 'WaterDelay', integer: true, min: 0, max: 65535 },
+      { name: 'DeltaTankTemp', min: -1000, max: 1000 },
+      { name: 'SetTankTemp', min: 0, max: 150 },
+      { name: 'TankDelay', integer: true, min: 0, max: 65535 },
+      { name: 'DeltaACPTemp', min: -1000, max: 1000 },
+      { name: 'SetACPTemp', min: 0, max: 150 },
+      { name: 'ACPDelay', integer: true, min: 0, max: 65535 },
+      { name: 'SteamAddr', integer: true, min: -1, max: 255 },
+      { name: 'PipeAddr', integer: true, min: -1, max: 255 },
+      { name: 'WaterAddr', integer: true, min: -1, max: 255 },
+      { name: 'TankAddr', integer: true, min: -1, max: 255 },
+      { name: 'ACPAddr', integer: true, min: -1, max: 255 },
+      { name: 'StepperStepMl', integer: true, min: 0, max: 65535 },
+      { name: 'StepperStepMlI2C', integer: true, min: 0, max: 65535 },
+      { name: 'Kp', min: 0, max: 100000 },
+      { name: 'Ki', min: 0, max: 100000 },
+      { name: 'Kd', min: 0, max: 100000 },
+      { name: 'StbVoltage', min: 0, max: 10000 },
+      { name: 'BVolt', min: 0, max: 10000 },
+      { name: 'NbkIn', min: 0, max: 100000 },
+      { name: 'NbkDelta', min: 0, max: 100000 },
+      { name: 'NbkDM', min: 0, max: 100000 },
+      { name: 'NbkDP', min: 0, max: 100000 },
+      { name: 'NbkSteamT', min: 0, max: 150 },
+      { name: 'NbkOwPress', min: 0, max: 100000 },
+      { name: 'TimeZone', integer: true, min: 0, max: 23 },
+      { name: 'HeaterR', min: 2, max: 65 },
+      { name: 'LogPeriod', integer: true, min: 1, max: 255 },
+      { name: 'rele1', integer: true, min: 0, max: 1 },
+      { name: 'rele2', integer: true, min: 0, max: 1 },
+      { name: 'rele3', integer: true, min: 0, max: 1 },
+      { name: 'rele4', integer: true, min: 0, max: 1 }
+    ];
+
+    async function submitSetupForm(event) {
+      event.preventDefault();
+      const form = event.currentTarget;
+      if (form.dataset.submitting === 'true') return false;
+      if (!SamovarApp.validateNumericFields(form, setupNumericSchema)) return false;
+      const button = document.getElementById('save');
+      const submittedRevision = form.dataset.editRevision;
+      form.dataset.dirty = 'true';
+      form.dataset.submitting = 'true';
+      button.disabled = true;
+      try {
+        const response = await fetch('/save', { method: 'POST', body: new FormData(form) });
+        if (!response.ok) {
+          SamovarApp.showRequestError(await SamovarApp.responseErrorText(response, 'Настройки не сохранены'));
+          return false;
+        }
+        const accepted = await SamovarApp.readOperationAcceptance(response);
+        await SamovarApp.waitForOperation(accepted.operationId);
+        if (form.dataset.editRevision !== submittedRevision) {
+          SamovarApp.showRequestError('Настройки сохранены, но новые изменения формы ещё не сохранены.');
+          return true;
+        }
+        form.dataset.dirty = 'false';
+        SamovarApp.clearRequestError();
+        window.location.assign('/');
+        return true;
+      } catch (error) {
+        SamovarApp.showRequestError('Настройки не сохранены: ' + error);
+        return false;
+      } finally {
+        form.dataset.submitting = 'false';
+        button.disabled = false;
+      }
+    }
+
+    window.onload = function() {
+      var setupForm = document.getElementById('setupform');
+      setupForm.dataset.dirty = 'false';
+      setupForm.dataset.editRevision = '0';
+      setupForm.addEventListener('submit', submitSetupForm);
+      function markSetupDirty() {
+        setupForm.dataset.editRevision = String(Number(setupForm.dataset.editRevision) + 1);
+        setupForm.dataset.dirty = 'true';
+      }
+      setupForm.addEventListener('input', markSetupDirty);
+      setupForm.addEventListener('change', markSetupDirty);
+
+      // Обновление отображения плотности насадки при изменении слайдера
+      var packDensSlider = document.getElementById('PackDens');
+      var packDensDisplay = document.getElementById('PackDensDisplay');
+      if (packDensSlider && packDensDisplay) {
+        packDensSlider.addEventListener('input', function() {
+          packDensDisplay.value = this.value;
+        });
+      }
+      SamovarApp.initTheme({ dynamicThemeTitle: true, implicitSystemTheme: true });
+    };
+
+    // ==================== THEME TOGGLE =================================================================
+    SamovarApp.initTheme({ dynamicThemeTitle: true, implicitSystemTheme: true });
+  </script>
+</head>
+
+<body>
+  <button type="button" id="themeToggle" class="theme-toggle" onclick="SamovarApp.toggleTheme()" title="Переключить тему">☾</button>
+  <form action='/save' method="post" name="setupform" id="setupform">
+    <input type="hidden" name="fullsetup" value="1">
+    <h1>Настройки</h1>
+    <div class="tab">
+      <input type='button' class="tablinks active" onclick="SamovarApp.openTab(event, 'Main');" value="Основные" aria-pressed="true">
+      <input type='button' class="tablinks" onclick="SamovarApp.openTab(event, 'Temp');" value="Температура" aria-pressed="false">
+      <input type='button' class="tablinks" onclick="SamovarApp.openTab(event, 'Pump');" value="Насос" aria-pressed="false">
+      <input type='button' class="tablinks" onclick="SamovarApp.openTab(event, 'Beer');" value="Пиво" aria-pressed="false">
+      <input type='button' class="tablinks" onclick="SamovarApp.openTab(event, 'NBK');" value="НБК" aria-pressed="false">
+      <input type='button' class="tablinks" onclick="SamovarApp.openTab(event, 'Other');" value="Прочие" aria-pressed="false">
+    </div>
+    <div id="Main" class="tabcontent" style="display: block;" aria-hidden="false">
+      <div style="border: 1px dashed #bbb; margin-bottom: 1em; padding-left: 2em; justify-content: space-between;">
+        <h2>
+          <div>
+            <label for="mode">Режим работы</label>
+            <select id="mode" name="mode">
+              <option value="0" %RECT%>Ректификация</option>
+              <option value="1" %DIST%>Дистилляция</option>
+              <option value="2" %BEER%>Пиво</option>
+              <option value="3" %BK%>Бражная колонна</option>
+              <option value="4" %NBK%>Непрерывная бражная колонна</option>
+              <option value="5" %SUVID%>Су-вид</option>
+              <option value="6" %LUA_MODE%>Lua-режим</option>
+            </select>
+          </div>
+        </h2>
+        <h2><label for="DistTemp">Ректификация и дистилляция до температуры в кубе:</label> <input id="DistTemp" name='DistTemp' type='text' inputmode='decimal' value='%DistTemp%'>&#176;C</h2>
+        <h2 class="tooltip"><label for="DistTimeF">Время для контроля завершения процесса дистилляции:</label> <input id="DistTimeF" name='DistTimeF' type='text' inputmode='decimal' value='%DistTimeF%'> мин<span class="tooltiptext">Время в минутах для прекращению дистилляции, при условии, что значение датчика куба не меняется. Не более 255 минут. 0 - не учитывать</span></h2>
+        <h2>
+          <input id='usepressure' type='checkbox' name='usepressure' value='usepressure' %Checked%>
+          <label for='usepressure'>Использовать корректировку давления</label>
+        </h2>
+        <h2>
+          <input id='useflevel' type='checkbox' name='useflevel' value='useflevel' %FLChecked%>
+          <label for='useflevel' %IgnFL% >Использовать датчик уровня флегмы при ректификации</label>
+        </h2>
+      </div>
+      <div style="border: 1px dashed #bbb; margin-bottom: 1em; padding-left: 2em;">
+        <h2 style="color: #3498db;">⚙️ Параметры оборудования (колонны)</h2>
+        <h2>
+          <label for="ColDiam">Диаметр:</label>
+          <select name="ColDiam" id="ColDiam">
+            <option value="1.5" %ColDiam_1.5%>1.5</option>
+            <option value="2.0" %ColDiam_2.0%>2.0</option>
+            <option value="3.0" %ColDiam_3.0%>3.0</option>
+          </select> дюймов
+        </h2>
+        <h2>
+          <label for="ColHeight">Высота насадки:</label>
+          <select name="ColHeight" id="ColHeight">
+            <option value="0.50" %ColHeight_0.50%>0.50</option>
+            <option value="0.75" %ColHeight_0.75%>0.75</option>
+            <option value="1.00" %ColHeight_1.00%>1.00</option>
+            <option value="1.25" %ColHeight_1.25%>1.25</option>
+            <option value="1.50" %ColHeight_1.50%>1.50</option>
+            <option value="1.75" %ColHeight_1.75%>1.75</option>
+            <option value="2.00" %ColHeight_2.00%>2.00</option>
+            <option value="2.25" %ColHeight_2.25%>2.25</option>
+            <option value="2.50" %ColHeight_2.50%>2.50</option>
+          </select> метров
+        </h2>
+        <h2>
+          <label for="PackDens">Плотность насадки:</label>
+          <input name="PackDens" id="PackDens" type="range" min="60" max="100" step="5" value="%PackDens%" style="width: 200px; vertical-align: middle;">
+          <output id="PackDensDisplay" name="PackDensDisplay" for="PackDens">%PackDens%</output> &#37; (60-100)
+        </h2>
+      </div>
+      <div>
+
+        <div style="border: 1px dashed #bbb; margin-bottom: 1em; padding-left: 2em; justify-content: space-between;">
+          <h2>При выходе за уставки температур пара и царги при отборе тела</h2>
+          <h2>
+            <input id='useautospeed' type='checkbox' name='useautospeed' value='useautospeed' %UASChecked%>
+            <label for='useautospeed' class="tooltip">Использовать корректировку скорости насоса<span class="tooltiptext">для снижения скорости отбора при повышении температуры по пару</span></label>
+          </h2>
+          <h2>
+            <input id='useDetectorOnHeads' type='checkbox' name='useDetectorOnHeads' value='useDetectorOnHeads' %UASHeadsChecked%>
+            <label for='useDetectorOnHeads' class="tooltip">Использовать детектор на головах<span class="tooltiptext">по умолчанию выключено, действует только в ректификации</span></label>
+          </h2>
+        </div>
+
+        <div style="border: 1px dashed #bbb; margin-bottom: 1em; padding-left: 2em; justify-content: space-between;">
+          <h2><label for="MaxPressureValue" class="tooltip">Давление, при котором включится авария:<span class="tooltiptext">При достижении этого давления Самовар перейдет в аварийный режим</span></label><input id="MaxPressureValue" name='MaxPressureValue' type='text' inputmode='decimal' value='%MaxPressureValue%'>мм. Рт. ст.</h2>
+        </div>
+
+        <div style="border: 1px dashed #bbb; margin-bottom: 1em; padding-left: 2em; justify-content: space-between;">
+          <h2>Настройки зуммера</h2>
+          <h2>
+            <input id='UseBuzzer' type='checkbox' name='UseBuzzer' value='UseBuzzer' %CUBuzz%>
+            <label for='UseBuzzer' class="tooltip">Использовать зуммер для нотификации<span class="tooltiptext">при выключенном параметре зуммер отключается полностью</span></label>
+          </h2>
+          <h2>
+            <input id='UseBBuzzer' type='checkbox' name='UseBBuzzer' value='UseBBuzzer' %CUBBuzz%>
+            <label for='UseBBuzzer' class="tooltip">Использовать зуммер для нотификации в браузере<span class="tooltiptext">при выключенном параметре зуммер в браузере не используется</span></label>
+          </h2>
+          <h2>
+            <input id='ChangeProgramBuzzer' type='checkbox' name='ChangeProgramBuzzer' value='ChangeProgramBuzzer' %CPBuzz%>
+            <label for='ChangeProgramBuzzer' class="tooltip">Включать зуммер при смене программы<span class="tooltiptext">для нотификации </span></label>
+          </h2>
+        </div>
+      </div>
+      <div 
+        style="border: 1px dashed #bbb; display: flex; margin-bottom: 1em;  margin-top: 1em; padding: 1em; justify-content: center;"
+        >
+        <input id='selftest' type='button' name='selftest' value='Самотестирование' onclick='sendbutton("startst")' class="button"
+          title="Включится насос (или откроется клапан) воды, запустится перистальтический насос отбора, сервопривод перейдет по 5 позициям."
+        >
+      </div>
+    </div>
+
+    <div id="Temp" class="tabcontent" aria-hidden="true">
+      <div style="border: 1px dashed #bbb; margin-bottom: 1em; padding-left: 2em; justify-content: space-between;">
+        <div style="color: var(--text-strong); text-decoration-line: underline; text-decoration-color: %SteamColor%;">
+          <h2>
+            <div>
+              <label for="SteamAddr">Адрес датчика пара перед дефлегматором</label>
+              <select id="SteamAddr" name="SteamAddr">
+                %SteamAddr%
+              </select>
+            </div>
+          </h2>
+          <h2><label for="DeltaSteamTemp">Корректировка датчика пара перед дефлегматором:</label> <input id="DeltaSteamTemp" name='DeltaSteamTemp' type='text' inputmode='decimal' value='%DeltaSteamTemp%'>&#176;C</h2>
+          <h2><label for="SetSteamTemp">Вылет за уставку датчика пара перед дефлегматором:</label> <input id="SetSteamTemp" name='SetSteamTemp' type='text' inputmode='decimal' value='%SetSteamTemp%'>&#176;C</h2>
+          <h2><label for="SteamDelay">Задержка отбора при выходе Т пара за уставку:</label> <input id="SteamDelay" name='SteamDelay' type='text' inputmode='decimal' value='%SteamDelay%'> сек</h2>
+        </div>
+      </div>
+      <div style="border: 1px dashed #bbb; margin-bottom: 1em; padding-left: 2em; justify-content: space-between;">
+        <div style="color: var(--text-strong); text-decoration-line: underline; text-decoration-color: %PipeColor%;">
+          <h2>
+            <div>
+              <label for="PipeAddr">Адрес датчика в царге</label>
+              <select id="PipeAddr" name="PipeAddr">
+                %PipeAddr%
+              </select>
+            </div>
+          </h2>
+          <h2><label for="DeltaPipeTemp">Корректировка датчика в царге на 2/3 колонны:</label> <input id="DeltaPipeTemp" name='DeltaPipeTemp' type='text' inputmode='decimal' value='%DeltaPipeTemp%'>&#176;C</h2>
+          <h2><label for="SetPipeTemp">Вылет за уставку датчика в царге на 2/3 колонны:</label> <input id="SetPipeTemp" name='SetPipeTemp' type='text' inputmode='decimal' value='%SetPipeTemp%'>&#176;C</h2>
+          <h2><label for="PipeDelay">Задержка отбора при выходе Т в царге за уставку:</label> <input id="PipeDelay" name='PipeDelay' type='text' inputmode='decimal' value='%PipeDelay%'> сек</h2>
+        </div>
+      </div>
+      <div style="border: 1px dashed #bbb; margin-bottom: 1em; padding-left: 2em; justify-content: space-between;">
+        <div style="color: var(--text-strong); text-decoration-line: underline; text-decoration-color: %WaterColor%;">
+          <h2>
+            <div>
+              <label for="WaterAddr">Адрес датчика воды</label>
+              <select id="WaterAddr" name="WaterAddr">
+                %WaterAddr%
+              </select>
+            </div>
+          </h2>
+          <h2><label for="DeltaWaterTemp">Корректировка датчика воды:</label> <input id="DeltaWaterTemp" name='DeltaWaterTemp' type='text' inputmode='decimal' value='%DeltaWaterTemp%'>&#176;C</h2>
+          <h2><label for="SetWaterTemp">Уставка датчика воды:</label> <input id="SetWaterTemp" name='SetWaterTemp' type='text' inputmode='decimal' value='%SetWaterTemp%'>&#176;C</h2>
+          <h2><label for="WaterDelay">Задержка срабатывания при выходе Т воды за уставку:</label> <input id="WaterDelay" name='WaterDelay' type='text' inputmode='decimal' value='%WaterDelay%'> сек</h2>
+        </div>
+      </div>
+      <div style="border: 1px dashed #bbb; margin-bottom: 1em; padding-left: 2em; justify-content: space-between;">
+        <div style="color: var(--text-strong); text-decoration-line: underline; text-decoration-color: %TankColor%;">
+          <h2>
+            <div>
+              <label for="TankAddr">Адрес датчика в кубе</label>
+              <select id="TankAddr" name="TankAddr">
+                %TankAddr%
+              </select>
+            </div>
+          </h2>
+          <h2><label for="DeltaTankTemp">Корректировка датчика в кубе:</label> <input id="DeltaTankTemp" name='DeltaTankTemp' type='text' inputmode='decimal' value='%DeltaTankTemp%'>&#176;C</h2>
+          <h2><label for="SetTankTemp">Вылет за уставку датчика в кубе:</label> <input id="SetTankTemp" name='SetTankTemp' type='text' inputmode='decimal' value='%SetTankTemp%'>&#176;C</h2>
+          <h2><label for="TankDelay">Задержка срабатывания при выходе Т в кубе за уставку:</label> <input id="TankDelay" name='TankDelay' type='text' inputmode='decimal' value='%TankDelay%'> сек</h2>
+        </div>
+      </div>
+      <div style="border: 1px dashed #bbb; margin-bottom: 1em; padding-left: 2em; justify-content: space-between;">
+        <div style="color: var(--text-strong); text-decoration-line: underline; text-decoration-color: %ACPColor%;">
+          <h2>
+            <div>
+              <label for="ACPAddr">Адрес датчика в ТСА</label>
+              <select id="ACPAddr" name="ACPAddr">
+                %ACPAddr%
+              </select>
+            </div>
+          </h2>
+          <h2><label for="DeltaACPTemp">Корректировка датчика в ТСА</label> <input id="DeltaACPTemp" name='DeltaACPTemp' type='text' inputmode='decimal' value='%DeltaACPTemp%'>&#176;C</h2>
+          <h2><label for="SetACPTemp">Уставка датчика в ТСА:</label> <input id="SetACPTemp" name='SetACPTemp' type='text' inputmode='decimal' value='%SetACPTemp%'>&#176;C</h2>
+          <h2><label for="ACPDelay">Задержка срабатывания при выходе Т в ТСА за уставку:</label> <input id="ACPDelay" name='ACPDelay' type='text' inputmode='decimal' value='%ACPDelay%'> сек</h2>
+        </div>
+      </div>
+      <div 
+        style="border: 1px dashed #bbb; display: flex; margin-bottom: 1em;  margin-top: 1em; padding: 1em; justify-content: center;"
+        >
+        <input id='scanSensorsButton' type='button' name='selftest' value='Сканировать датчики' onclick='rescanSensors();' class="button"
+          title="Прочитать адреса подключенных датчиков температуры"
+        >
+      </div>
+    </div>
+
+    <div id="Pump" class="tabcontent" aria-hidden="true">
+      <h2><label for="StepperStepMl">Количество шагов шагового двигателя:</label> <input id="StepperStepMl" name='StepperStepMl' type='text' inputmode='decimal' value='%StepperStepMl%' style="width: 6em;"> /мл.</h2>
+      <div style="display: %I2CPumpTab%;">
+        <h2><label for="StepperStepMlI2C">Количество шагов I2C насоса:</label> <input id="StepperStepMlI2C" name='StepperStepMlI2C' type='text' inputmode='decimal' value='%StepperStepMlI2C%' style="width: 6em;"> /мл.</h2>
+      </div>
+      <div style="margin: 0 auto; width: 200px;">
+        <input id='setstvolume' type='button' name='return' value='Калибровка насоса' onclick='javascript:location.href="calibrate.htm"' class="button">
+      </div>
+    </div>
+
+    <div id="Beer" class="tabcontent" aria-hidden="true">
+      <h2>Коэффициенты для PID регулятора нагрева:</h2>
+      <h2><label for="Kp">Kp:</label> <input id="Kp" name='Kp' type='text' inputmode='decimal' value='%Kp%'></h2>
+      <h2><label for="Ki">Ki:</label> <input id="Ki" name='Ki' type='text' inputmode='decimal' value='%Ki%'></h2>
+      <h2><label for="Kd">Kd:</label> <input id="Kd" name='Kd' type='text' inputmode='decimal' value='%Kd%'></h2>
+      <div id='VoltH2' style=''>
+        <h2><label for="StbVoltage">Напр./мощность регулятора в режиме поддержания темп.:</label> <input name='StbVoltage' id='StbVoltage' type='text' inputmode='decimal' value='%StbVoltage%'> V</h2>
+      </div>
+      <div id='VoltBoil' style=''>
+        <h2><label for="BVolt">Напр./мощность регулятора в режиме нагрева и кипения:</label> <input name='BVolt' id='BVolt' type='text' inputmode='decimal' value='%BVolt%'> V</h2>
+      </div>
+        <h2>
+          <input id='UseST' type='checkbox' name='UseST' value='UseST' %UseST%>
+          <label for='UseST' class="tooltip">Использовать разгонный тэн при кипении<span class="tooltiptext">Если используется разгонный тэн, можно использовать его в режиме кипения</span></label>
+        </h2>
+    </div>
+
+    <div id="NBK" class="tabcontent" aria-hidden="true">
+      <h2>Настройки НБК:</h2>
+      <h2><label for="NbkIn">Инерция:</label> <input id="NbkIn" name='NbkIn' type='text' inputmode='decimal' value='%NbkIn%'></h2>
+      <h2><label for="NbkDelta">Дельта:</label> <input id="NbkDelta" name='NbkDelta' type='text' inputmode='decimal' value='%NbkDelta%'></h2>
+      <h2><label for="NbkDM">Шаг мощности:</label> <input id="NbkDM" name='NbkDM' type='text' inputmode='decimal' value='%NbkDM%'></h2>
+      <h2><label for="NbkDP">Шаг подачи:</label> <input id="NbkDP" name='NbkDP' type='text' inputmode='decimal' value='%NbkDP%'></h2>
+      <h2><label for="NbkSteamT">Т пара:</label> <input id="NbkSteamT" name='NbkSteamT' type='text' inputmode='decimal' value='%NbkSteamT%'></h2>
+      <h2><label for="NbkOwPress">Давление захлёба:</label> <input id="NbkOwPress" name='NbkOwPress' type='text' inputmode='decimal' value='%NbkOwPress%'></h2>
+    </div>
+
+    <div id="Other" class="tabcontent" aria-hidden="true">
+      <div style="border: 1px dashed #bbb; margin-bottom: 1em; padding-left: 2em; justify-content: space-between;">
+        <h2><label for="blynkauth">Токен Blynk:</label> <input id="blynkauth" name='blynkauth' type='text' size="32" class="setup-long-input" style="width: 22em;" value='%blynkauth%'></h2>
+        <h2><label for="tgtoken">Токен Telegram:</label> <input id="tgtoken" name='tgtoken' type='text' size="50" class="setup-long-input" style="width: 22em;" value='%tgtoken%'></h2>
+        <h2><label for="tgchatid">Chat ID Telegram:</label> <input id="tgchatid" name='tgchatid' type='text' size="15" class="setup-long-input" style="width: 22em;" value='%tgchatid%'></h2>
+        <h2><label for="videourl">URL видео камеры:</label> <input id="videourl" name='videourl' type='text' size="32" class="setup-long-input" style="width: 30em;" value='%videourl%'></h2>
+      </div>
+      <div style="border: 1px dashed #bbb; margin-bottom: 1em; padding-left: 2em; justify-content: space-between;">
+        <h2><label for="TimeZone">Часовой пояс:</label> <input id="TimeZone" name='TimeZone' type='text' inputmode='decimal' value='%TimeZone%'></h2>
+        <h2>
+          <input id='CheckPower' type='checkbox' name='CheckPower' value='CheckPower' %ChckPwr%>
+          <label for='CheckPower' class="tooltip">Использовать проверку подключения регулятора<span class="tooltiptext">Если используется регулятор, при отсутствии связи с ним Самовар выключит питание</span></label>
+        </h2>
+        <h2><label for="HeaterR">Сопротивление тэна для расчета мощности:</label> <input id="HeaterR" name='HeaterR' type='text' inputmode='decimal' value='%HeaterR%'> Ом</h2>
+        <h2><label for="LogPeriod">Периодичность записи данных в лог:</label> <input id="LogPeriod" name='LogPeriod' type='text' inputmode='decimal' value='%LogPeriod%'> сек</h2>
+        <h2>
+          <input id='UseWS' type='checkbox' name='UseWS' value='UseWS' %UseWS%>
+          <label for='UseWS' class="tooltip">Использовать контроль потока воды<span class="tooltiptext">При наличии подключенного датчика потока воды при отключенной опции можно не учитывать его показания</span></label>
+        </h2>
+      </div>
+      <div style="border: 1px dashed #bbb; margin-bottom: 1em; padding-left: 2em; justify-content: space-between;">
+        <h2>
+          <p>Цвета для температур:</p>
+          <div>
+            <input type="color" id="SteamColor" name="SteamColor" value="%SteamColor%">
+            <label for="SteamColor">Температура пара</label>
+          </div>
+          <div>
+            <input type="color" id="PipeColor" name="PipeColor" value="%PipeColor%">
+            <label for="PipeColor">Температура датчика в царге</label>
+          </div>
+          <div>
+            <input type="color" id="WaterColor" name="WaterColor" value="%WaterColor%">
+            <label for="WaterColor">Температура воды</label>
+          </div>
+          <div>
+            <input type="color" id="TankColor" name="TankColor" value="%TankColor%">
+            <label for="TankColor">Температура датчика в кубе</label>
+          </div>
+          <div>
+            <input type="color" id="ACPColor" name="ACPColor" value="%ACPColor%">
+            <label for="ACPColor">Температура датчика в ТСА</label>
+          </div>
+        </h2>
+        <p><a href="https://www.w3schools.com/colors/colors_picker.asp" target="blank">цвета можно подобрать тут</a></p>
+      </div>
+      <div style="border: 1px dashed #bbb; margin-bottom: 1em; padding-left: 2em; justify-content: space-between;">
+        <h2>Настройки уровней для реле
+          <div>
+            <label for="rele1">Реле 1</label>
+            <select id="rele1" name="rele1">
+              <option value="0" %RAL%>LOW</option>
+              <option value="1" %RAH%>HIGH</option>
+            </select>
+          </div>
+          <div>
+            <label for="rele2">Реле 2</label>
+            <select id="rele2" name="rele2">
+              <option value="0" %RBL%>LOW</option>
+              <option value="1" %RBH%>HIGH</option>
+            </select>
+          </div>
+          <div>
+            <label for="rele3">Реле 3</label>
+            <select id="rele3" name="rele3">
+              <option value="0" %RCL%>LOW</option>
+              <option value="1" %RCH%>HIGH</option>
+            </select>
+          </div>
+          <div>
+            <label for="rele4">Реле 4</label>
+            <select id="rele4" name="rele4">
+              <option value="0" %RDL%>LOW</option>
+              <option value="1" %RDH%>HIGH</option>
+            </select>
+          </div>
+        </h2>
+      </div>
+      <div style="border: 1px dashed #bbb; margin-bottom: 1em; padding: 1em 2em 1em 2em; justify-content: space-between;">
+  <div class="container_column" style="margin-bottom: 1em;">
+    <div class="container_row" style="justify-content: space-around; align-items: center;">
+          <div>
+            <input id='saveform' type='button' name='saveform' value='Сохранить настройки' onclick='SaveFormToFile(this);' class="button">
+          </div>
+          <div>
+            <input id='resetwifi' type='button' name='resetwifi' value='Сбросить настройки WiFI' onclick='if (confirm("Сбросить настройки WiFi?")) sendbutton("resetwifi=1");' class="button">
+          </div>
+    </div>
+    <div class="container_row" style="justify-content: space-around; align-items: center;">
+          <div class="file-upload-control">
+            <label for="fileToLoad" class="button custom-file-upload" style="margin-left: 0px !important;">
+              <i class="fa fa-cloud-upload"></i> Восстановить настройки
+            </label>
+            <input type="file" id="fileToLoad" accept="text/plain" onchange="loadFile(this.files[0])" class="button" />
+          </div>
+          <div>
+            <input id='reboot' type='button' name='reboot' value='Перезагрузить Самовар' onclick='if (confirm("Перезагрузить Самовар?")) sendbutton("reboot");' class="button">
+          </div>
+    </div>
+        </div>
+      </div>
+    </div>
+    <div class="setup-actions">
+      <input id='save' type='submit' name='save' value='Сохранить' class="button">
+      <input id='return' type='button' name='return' value='На главную' onclick='javascript:location.href="index.htm"' class="button">
+      <input id='edit' type='button' name='edit' value='Редактор' onclick='javascript:location.href="/edit"' class="button">
+    </div>
+  </form>
+</body>
+
+</html>

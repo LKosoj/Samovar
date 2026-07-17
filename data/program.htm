@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="ru">
 <head>
 <meta charset='utf-8'>
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -10,7 +10,12 @@
 
 <script src="app.js"></script>
 <script>
-  var pwr_unit = "%pwr_unit%"; 
+  var pwr_unit = "%pwr_unit%";
+var heaterResistance = Number('%HeaterR%');
+// Должно совпадать с прошивкой: set_current_power() (power_regulator.h) клампит
+// уставку к 230 В и считает предел как 230²/R. При 220 показанные вольты не совпадут
+// с реально выставленными - расчёт занижал их примерно на 4%, а мощность на 9%.
+var mainsVolt = 230;
 var _lnIdx = 0;
 var phv = 0;
 var ptv = 0;
@@ -65,29 +70,32 @@ function updateHeadsTailsPercent(recalculate) {
   }
 }
 
-function updateColumnParams() {
+async function updateColumnParams() {
   const matSelect = document.getElementById("loadprogram");
-  const mat = matSelect ? matSelect.value : 2;
-  
-  fetch("/ajax_col_params?mat=" + mat)
-    .then(function (r) {
-      if (!r.ok) throw new Error(r.status + ': ' + (r.statusText || 'ошибка HTTP'));
-      return r.json();
-    })
-    .then(function (data) {
-      console.log("Данные API:", data);
-      if (data) {
-        columnParams = data;
-        displayColumnParams();
-      }
-    })
-    .catch(function (err) {
-      alert("Ошибка загрузки параметров колонны: " + err);
-    });
+  const material = SamovarApp.readNumericInput(matSelect, {
+    label: 'Тип сырья', integer: true, min: 0, max: 2
+  });
+  if (!material) return null;
+  try {
+    const response = await fetch('/ajax_col_params?mat=' + encodeURIComponent(material.text));
+    if (!response.ok) {
+      SamovarApp.showRequestError(
+        await SamovarApp.responseErrorText(response, 'Параметры колонны не загружены')
+      );
+      return null;
+    }
+    const data = await response.json();
+    columnParams = data;
+    if (displayColumnParams()) SamovarApp.clearRequestError();
+    return data;
+  } catch (error) {
+    SamovarApp.showRequestError('Ошибка сети при загрузке параметров колонны: ' + error);
+    return null;
+  }
 }
 
 function displayColumnParams() {
-  if (!columnParams) return;
+  if (!columnParams) return false;
   const p = columnParams;
   
   function setTxt(id, val, fixed) {
@@ -105,11 +113,16 @@ function displayColumnParams() {
   if (document.getElementById('colBodySpeedMin')) document.getElementById('colBodySpeedMin').textContent = (p.bodyFlowMinMlH / 1000).toFixed(3);
   if (document.getElementById('colBodySpeedMax')) document.getElementById('colBodySpeedMax').textContent = (p.bodyFlowMaxMlH / 1000).toFixed(3);
   
-  const heaterMaxPwr = parseFloat(document.getElementById('heaterMaxPower').value) || 3500;
+  const heaterMaxPwr = Number(document.getElementById('heaterMaxPower').value);
+  if (pwr_unit === 'V' && (!Number.isFinite(heaterMaxPwr) || heaterMaxPwr <= 0)) {
+    document.getElementById('columnParamsResults').style.display = 'none';
+    SamovarApp.showRequestError('Мощность ТЭНа для расчёта колонны не задана.');
+    return false;
+  }
   const pUnit = (pwr_unit === 'V') ? ' В' : ' Вт';
   
   if (pwr_unit === 'V') {
-    function toVolt(w) { return Math.round(220 * Math.sqrt(Math.max(0, w) / heaterMaxPwr)); }
+    function toVolt(w) { return Math.round(mainsVolt * Math.sqrt(Math.max(0, w) / heaterMaxPwr)); }
     setTxt('colFloodPower', toVolt(p.floodPowerW));
     setTxt('colWorkingPower', toVolt(p.workingPowerW));
     const fu = document.getElementById('floodUnit'); if (fu) fu.textContent = ' В';
@@ -129,6 +142,7 @@ function displayColumnParams() {
   
   const resBlock = document.getElementById('columnParamsResults');
   if (resBlock) resBlock.style.display = 'block';
+  return true;
 }
 
 function applyRecommendedSpeeds() {
@@ -153,8 +167,12 @@ function applyRecommendedSpeeds() {
       speedInput.value = (rSpeed / 1000).toFixed(3);
       if (powerInput) {
         if (pwr_unit === 'V') {
-          const heaterMaxPwr = parseFloat(document.getElementById('heaterMaxPower').value) || 3500;
-          powerInput.value = Math.round(220 * Math.sqrt(rPwr / heaterMaxPwr));
+          const heaterMaxPwr = Number(document.getElementById('heaterMaxPower').value);
+          if (!Number.isFinite(heaterMaxPwr) || heaterMaxPwr <= 0) {
+            SamovarApp.showRequestError('Мощность ТЭНа для расчёта колонны не задана.');
+            return;
+          }
+          powerInput.value = Math.round(mainsVolt * Math.sqrt(rPwr / heaterMaxPwr));
         } else {
           powerInput.value = Math.round(rPwr);
         }
@@ -250,21 +268,6 @@ function SaveProgramToFile() {
   document.body.removeChild(pom);
 }
 
-function openTab(evt, tabName) {
-    var i, tabcontent, tablinks;
-    tabcontent = document.getElementsByClassName("tabcontent");
-    for (i = 0; i < tabcontent.length; i++) {
-        tabcontent[i].style.display = "none";
-    }
-    tablinks = document.getElementsByClassName("tablinks");
-    for (i = 0; i < tablinks.length; i++) {
-        tablinks[i].className = tablinks[i].className.replace(" active", "");
-    }
-    document.getElementById(tabName).style.display = "block";
-    evt.currentTarget.className += " active";
-  return 0;
-}
-
 function check_program(str){
   var arrayOfStrings = str.split("\n");
   var prevcnt = 0;
@@ -294,7 +297,10 @@ function get_time(tm){
 }
 
 function set_num(){
-    prep_calc();
+    if (!prep_calc()) {
+      programerr = true;
+      return true;
+    }
     programerr = false;
     var e = document.getElementById("prg").childNodes;
     var a;
@@ -312,6 +318,11 @@ function set_num(){
       a.innerText = "";
       if (i < 10) a.innerText = "0";
       a.innerText = a.innerText + i;
+      var rowActions = e[i].getElementsByClassName("program-row-action");
+      if (rowActions.length === 2) {
+        rowActions[0].setAttribute("aria-label", "Добавить строку после " + a.innerText);
+        rowActions[1].setAttribute("aria-label", "Удалить строку " + a.innerText);
+      }
       //
       if (e[i].childNodes[3].value.indexOf(".") > 0) e[i].childNodes[3].value = e[i].childNodes[3].value.substring(0, e[i].childNodes[3].value.indexOf("."));
       if (e[i].childNodes[3].value.indexOf(",") > 0) e[i].childNodes[3].value = e[i].childNodes[3].value.substring(0, e[i].childNodes[3].value.indexOf(","));
@@ -376,7 +387,14 @@ function set_num(){
 }
 
 function prep_calc(){
-    var vless = document.getElementById('vless').value; //A3
+    var volume = SamovarApp.validateNumericInput('vless', {
+      label: 'Объём спирта-сырца', min: 0.001, max: 10000
+    });
+    if (!volume.ok) {
+      SamovarApp.showRequestError(volume.error);
+      return false;
+    }
+    var vless = volume.number; //A3
     var vlssp = document.getElementById('vlssp').value / 100; //B3
     var vlp = document.getElementById('vlp').value / 100; //B5
     var vlhp = document.getElementById('vlhp').value / 100; //E3
@@ -394,10 +412,14 @@ function prep_calc(){
     var ttr = vless - tht - tbas; //Q3
     var ptr = (vless - pht - pbas) * 0.9; //Q5
     document.getElementById('trest').value = ptr.toFixed(2);
+    return true;
 }
 
 function calc_program(){
-    prep_calc();
+    if (!prep_calc()) {
+      programerr = true;
+      return true;
+    }
     let programPwrLabel = pwr_unit == 'P' ? 'Мощн' : 'Напр';   
     var e = document.getElementById("prg");
     
@@ -408,13 +430,13 @@ function calc_program(){
 
     e.insertAdjacentHTML("afterbegin", `<div class="flex_row" style="font-size:18px; margin-bottom: 0.5em; margin-top: 0.5em" id="hdr">
       &nbsp;&nbsp;&nbsp;<label class="tooltip">№<span class="tooltiptext">Номер строки программы</span></label>
-      &nbsp;&nbsp;<label class="tooltip">Ёмкость<span class="tooltiptext">Номер ёмкости (нумерация начинается от 0)</span></label>
-      &nbsp;<label class="tooltip">Скорость<span class="tooltiptext">Скорость в литрах в час. Для строки с типом "Пауза" - время паузы в секундах</span></label>
-      &nbsp;<label class="tooltip">Процент<span class="tooltiptext">Процент от объема фракции данного типа</span></label>&nbsp;&nbsp;&nbsp;
-      &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<label class="tooltip">Тип<span class="tooltiptext">Тип программы. Для режима Пауза время паузы в секундах задается в поле "Скорость"</span></label>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
-      &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<label class="tooltip">${programPwrLabel}<span class="tooltiptext">Напряжение или мощность на регуляторе (зависит от типа используемого регулятора)</span></label>
-      &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<label class="tooltip">Выход<span class="tooltiptext">Объем отбираемой фракции в данной строке программы</span></label>
-      &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<label class="tooltip">Время<span class="tooltiptext">Время, необходимое на отбор фракции в данной строке программы</span></label></div>`);
+      &nbsp;&nbsp;<label id="program-col-container" class="tooltip">Ёмкость<span class="tooltiptext">Номер ёмкости (нумерация начинается от 0)</span></label>
+      &nbsp;<label id="program-col-speed" class="tooltip">Скорость<span class="tooltiptext">Скорость в литрах в час. Для строки с типом "Пауза" - время паузы в секундах</span></label>
+      &nbsp;<label id="program-col-percent" class="tooltip">Процент<span class="tooltiptext">Процент от объема фракции данного типа</span></label>&nbsp;&nbsp;&nbsp;
+      &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<label id="program-col-type" class="tooltip">Тип<span class="tooltiptext">Тип программы. Для режима Пауза время паузы в секундах задается в поле "Скорость"</span></label>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+      &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<label id="program-col-power" class="tooltip">${programPwrLabel}<span class="tooltiptext">Напряжение или мощность на регуляторе (зависит от типа используемого регулятора)</span></label>
+      &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<label id="program-col-output" class="tooltip">Выход<span class="tooltiptext">Объем отбираемой фракции в данной строке программы</span></label>
+      &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<label id="program-col-time" class="tooltip">Время<span class="tooltiptext">Время, необходимое на отбор фракции в данной строке программы</span></label></div>`);
     var p = document.getElementById("WProgram1");
     var arr = p.value.split("\n");
     for (z=0;z<arr.length;z++){
@@ -426,6 +448,10 @@ function calc_program(){
 
 async function set_program(){
   glcalcnum = false;
+  var volume = SamovarApp.readNumericInput('vless', {
+    label: 'Объём спирта-сырца', min: 0.001, max: 10000
+  });
+  if (!volume) return;
   calc_program();
   if (programerr) {
     alert("В программе ошибка! Программа не установлена");
@@ -434,7 +460,7 @@ async function set_program(){
   try {
     let result = await SamovarApp.postProgram(document.forms.mainform);
     if (!result.ok) { alert(result.err || 'Программа не установлена'); return; }
-    alert("Программа отправлена.");
+    alert("Программа сохранена.");
   } catch (e) {
     alert('Ошибка сети: ' + e);
   }
@@ -465,55 +491,76 @@ function addLine(obj, s){
   
   var num = document.createElement("label");
   num.className = "prglabel";
+  num.id = "program-row-" + _lnIdx;
   dl.appendChild(num);
   
-  num.insertAdjacentHTML("afterend", '<select id="pnum' + _lnIdx + '" name="pnum' + _lnIdx + '"><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option><option value="9">9</option><option value="10">10</option></select>');
+  num.insertAdjacentHTML("afterend", '<select id="pnum' + _lnIdx + '" name="pnum' + _lnIdx + '" aria-labelledby="program-row-' + _lnIdx + ' program-col-container"><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option><option value="9">9</option><option value="10">10</option></select>');
   
   var speed = document.createElement("input");
   speed.type = "text";
+  speed.id = "speed" + _lnIdx;
   speed.name = "speed" + _lnIdx;
+  speed.setAttribute("aria-labelledby", "program-row-" + _lnIdx + " program-col-speed");
   speed.value = arr[1];
   speed.setAttribute("onchange", "set_num();");
   dl.appendChild(speed);
   
   var percent = document.createElement("input");
   percent.type = "text";
+  percent.id = "percent" + _lnIdx;
   percent.name = "percent" + _lnIdx;
+  percent.setAttribute("aria-labelledby", "program-row-" + _lnIdx + " program-col-percent");
   percent.value = arr[2];
   percent.setAttribute("onchange", "set_num();");
   dl.appendChild(percent);
   
-  percent.insertAdjacentHTML("afterend", '<select id="ptype' + _lnIdx + '" name="ptype' + _lnIdx + '" onchange="set_bgcolor(' + _lnIdx + ')"><option value="H">Головы</option><option value="B">Тело</option><option value="C">Предзахлеб</option><option value="T">Хвосты</option><option value="P">Пауза</option></select>');
+  percent.insertAdjacentHTML("afterend", '<select id="ptype' + _lnIdx + '" name="ptype' + _lnIdx + '" aria-labelledby="program-row-' + _lnIdx + ' program-col-type" onchange="set_bgcolor(' + _lnIdx + ')"><option value="H">Головы</option><option value="B">Тело</option><option value="C">Предзахлеб</option><option value="T">Хвосты</option><option value="P">Пауза</option></select>');
   
   var pvolt = document.createElement("input");
   pvolt.type = "text";
+  pvolt.id = "pvolt" + _lnIdx;
   pvolt.name = "pvolt" + _lnIdx;
+  pvolt.setAttribute("aria-labelledby", "program-row-" + _lnIdx + " program-col-power");
   pvolt.value = arr[4];
   pvolt.setAttribute("onchange", "set_num();");
   dl.appendChild(pvolt);
   
   var pvl = document.createElement("input");
   pvl.type = "text";
+  pvl.id = "pvl" + _lnIdx;
   pvl.name = "pvl" + _lnIdx;
+  pvl.setAttribute("aria-labelledby", "program-row-" + _lnIdx + " program-col-output");
   pvl.setAttribute("disabled", "");
   dl.appendChild(pvl);
 
   var tm = document.createElement("input");
   tm.type = "text";
+  tm.id = "tm" + _lnIdx;
   tm.name = "tm" + _lnIdx;
+  tm.setAttribute("aria-labelledby", "program-row-" + _lnIdx + " program-col-time");
   tm.setAttribute("disabled", "");
   dl.appendChild(tm);
 
-  var plus = document.createElement("img");
-  plus.src = 'plus.png';
-  plus.setAttribute("width", "20");
+  var plus = document.createElement("button");
+  plus.type = "button";
+  plus.className = "program-row-action";
   plus.setAttribute("onclick", "addLine('prgln" + _lnIdx + "','')");
+  var plusIcon = document.createElement("img");
+  plusIcon.src = 'plus.png';
+  plusIcon.width = 20;
+  plusIcon.alt = "";
+  plus.appendChild(plusIcon);
   dl.appendChild(plus);
   
-  var minus = document.createElement("img");
-  minus.src = 'minus.png';
-  minus.setAttribute("width", "20");
+  var minus = document.createElement("button");
+  minus.type = "button";
+  minus.className = "program-row-action";
   minus.setAttribute("onclick", "removeLine('prgln" + _lnIdx + "')");
+  var minusIcon = document.createElement("img");
+  minusIcon.src = 'minus.png';
+  minusIcon.width = 20;
+  minusIcon.alt = "";
+  minus.appendChild(minusIcon);
   dl.appendChild(minus);
 
   if (!obj){
@@ -543,10 +590,11 @@ function set_bgcolor(obj){
   var l = document.getElementById("prgln" + obj);
   var t = document.getElementById("ptype" + obj).value;
   if (t == "H"){color = "background-color: #80FFFA;";}
-  else if (t == "B"){color = "background-color: #32CD3229;";}
-  else if (t == "C"){color = "background-color: #FFFF0039;";}
+  else if (t == "B"){color = "background-color: #B8E6B8;";}
+  else if (t == "C"){color = "background-color: #FFF59D;";}
   else if (t == "P"){color = "background-color: #C4C4C4;";}
-  else if (t == "T"){color = "background-color: #8B451334;";}
+  else if (t == "T"){color = "background-color: #D8B9A4;";}
+  color += "color: #17212B; border-color: #17212B;";
   l.setAttribute("style",color);
   var e = l.childNodes;
   for(q=0;q<e.length;q++){
@@ -556,13 +604,27 @@ function set_bgcolor(obj){
 }
 
 window.onload = function() {
+  SamovarApp.initTheme();
+  const heaterPowerInput = document.getElementById('heaterMaxPower');
+  if (heaterPowerInput) {
+    // Диапазон обязан совпадать с trusted_heater_resistance() (control_numeric_input.h):
+    // вне 2..65 Ом прошивка считает не по сохранённому R, поэтому показывать мощность
+    // по нему - значит обещать то, чего прошивка не сделает. Гасим поле вместо вранья.
+    if (Number.isFinite(heaterResistance) && heaterResistance >= 2 && heaterResistance <= 65) {
+      heaterPowerInput.value = String(Math.round(mainsVolt * mainsVolt / heaterResistance));
+      heaterPowerInput.disabled = false;
+    } else {
+      heaterPowerInput.value = '';
+      heaterPowerInput.disabled = true;
+      SamovarApp.showRequestError('Не получено сопротивление ТЭНа для расчёта программы.');
+    }
+  }
   const loadProgramSelect = document.getElementById("loadprogram");
   if (loadProgramSelect) {
     getProgramFromFile(loadProgramSelect, { skipConfirm: true });
   }
   
   // Обработчик изменения мощности ТЭНа для пересчета отображения
-  const heaterPowerInput = document.getElementById('heaterMaxPower');
   if (heaterPowerInput) {
     heaterPowerInput.addEventListener('input', function() {
       // Пересчитываем отображение при каждом изменении (для режима вольт)
@@ -581,7 +643,7 @@ window.onload = function() {
 <div class="message-box" style="display: none;" id="message"></div>
 Samovar v. <span id='version'>%v%</span>
 </h1>
-<div class="text">Расчет программы отбора
+<div class="text"><label for="loadprogram">Расчет программы отбора</label>
 <select id="loadprogram" name="loadprogram" onchange="getProgramFromFile(this)">
   <option value="0">Фрукты</option>
   <option value="1">Зерно</option>
@@ -591,17 +653,17 @@ Samovar v. <span id='version'>%v%</span>
 
 <!-- БЛОК ПАРАМЕТРОВ КОЛОННЫ (ТОЛЬКО ПРОСМОТР) -->
 <div class="tabcontent" style="display: block; border-top: 1px solid #ccc; padding: 10px;">
-  <div style="border: 2px solid #3498db; background: #fafafa; padding: 15px; border-radius: 5px;">
-    <div style="color: #3498db; font-weight: bold; margin-bottom: 10px;">⚙️ ПАРАМЕТРЫ ОБОРУДОВАНИЯ</div>
-    <div style="font-size: 0.9em; margin-bottom: 10px; color: #666;">
+  <div style="border: 2px solid #3498db; background: var(--bg-program-panel); padding: 15px; border-radius: 5px;">
+    <div style="color: var(--text-strong); font-weight: bold; margin-bottom: 10px;">⚙️ ПАРАМЕТРЫ ОБОРУДОВАНИЯ</div>
+    <div style="font-size: 0.9em; margin-bottom: 10px; color: var(--text-main);">
       Диаметр: <b>%ColDiam% дюйма</b> | Высота: <b>%ColHeight% м</b> | Насадка: <b>%PackDens%&#37;</b>
     </div>
 
     <div id="heaterPowerBlock" style="display: %pwr_unit_v_only%; margin-bottom: 10px;">
-      Мощность ТЭНа для расчета: <input type="text" id="heaterMaxPower" value="%HeaterMaxPower%" onchange="displayColumnParams()" style="width: 70px;"> Вт
+      <label for="heaterMaxPower">Мощность ТЭНа для расчета:</label> <input type="text" id="heaterMaxPower" value="" disabled onchange="displayColumnParams()" style="width: 70px;"> Вт
     </div>
 
-    <div id="columnParamsResults" style="display: none; background: #fff; border: 1px solid #3498db; padding: 10px; border-radius: 4px;">
+    <div id="columnParamsResults" style="display: none; background: var(--bg-program-example); border: 1px solid #3498db; padding: 10px; border-radius: 4px;">
       <div style="display: flex; justify-content: space-between; margin-bottom: 10px; border-bottom: 1px dashed #ccc; padding-bottom: 5px;">
         <span>Захлёб: <b id="colFloodPower">-</b><span id="floodUnit"> Вт</span></span>
         <span>Рабочая: <b id="colWorkingPower">-</b><span id="workingUnit"> Вт</span></span>
@@ -610,8 +672,8 @@ Samovar v. <span id='version'>%v%</span>
       <div style="margin-bottom: 10px;">
         Головы: <b id="colHeadsSpeed">-</b> л/ч | Тело: <b id="colBodySpeedMin">-</b>...<b id="colBodySpeedMax">-</b> л/ч | Тарелок: <b id="colTheoreticalPlates">-</b>
       </div>
-      <div id="strategyNote" style="font-size: 0.85em; margin-bottom: 10px; padding: 5px; background: #eee;"></div>
-      <input type="button" class="button" value="ПРИМЕНИТЬ РЕКОМЕНДАЦИИ" onclick="applyRecommendedSpeeds()" style="width: 100%; background: #3498db; color: white;">
+      <div id="strategyNote" style="font-size: 0.85em; margin-bottom: 10px; padding: 5px; background: var(--bg-program-example);"></div>
+      <input type="button" class="button" value="ПРИМЕНИТЬ РЕКОМЕНДАЦИИ" onclick="applyRecommendedSpeeds()" style="width: 100%; background: var(--accent); color: var(--text-on-accent);">
     </div>
   </div>
 </div>
@@ -621,14 +683,14 @@ Samovar v. <span id='version'>%v%</span>
 <div class="container_row" style="border: 1px dashed #bbb; margin-bottom: 1em;">
 <div id="Prog">
 <div style="margin-bottom: 10px !important;">
-<label class="tooltip prgline">Объем спирта-сырца</label><input id='vless' name='vless' type='text' value='12.25' onchange="set_num();"><label class="tooltip prgline">л</label>&nbsp;&nbsp;&nbsp;&nbsp;
-<label class="tooltip prgline">Содержание АС в с-с<span class="tooltiptext">Содержание абсолютного спирта в спирте-сырце в &#37;</span></label><input id='vlssp' type='text' value='34' onchange="set_num();"><label class="tooltip prgline">&#37;</label>&nbsp;&nbsp;&nbsp;&nbsp;
-<label class="tooltip prgline">Выход спирта<span class="tooltiptext">Прогнозируемый выход спирта в &#37;</span></label><input id='vlp' type='text' value='94' onchange="set_num();"><label class="tooltip prgline">&#37;</label>
+<label for="vless" class="tooltip prgline">Объем спирта-сырца</label><input id='vless' name='vless' type='text' value='12.25' onchange="set_num();"><label class="tooltip prgline">л</label>&nbsp;&nbsp;&nbsp;&nbsp;
+<label for="vlssp" class="tooltip prgline">Содержание АС в с-с<span class="tooltiptext">Содержание абсолютного спирта в спирте-сырце в &#37;</span></label><input id='vlssp' type='text' value='34' onchange="set_num();"><label class="tooltip prgline">&#37;</label>&nbsp;&nbsp;&nbsp;&nbsp;
+<label for="vlp" class="tooltip prgline">Выход спирта<span class="tooltiptext">Прогнозируемый выход спирта в &#37;</span></label><input id='vlp' type='text' value='94' onchange="set_num();"><label class="tooltip prgline">&#37;</label>
 </div>
 <div style="margin-top: 10px !important; padding-bottom: 0px !important; margin-bottom: 10px !important;">
-<label class="tooltip prgline">Объем голов<span class="tooltiptext">Прогнозируемый выход голов в &#37;</span></label><input id='vlhp' type='text' value='8' onchange="set_num();"><label class="tooltip prgline">&#37;</label>&nbsp;&nbsp;&nbsp;&nbsp;
-<label class="tooltip prgline">Объем хвостов<span class="tooltiptext">Прогнозируемый выход хвостов в &#37;</span></label><input id='vltp' type='text' value='5' onchange="set_num();"><label class="tooltip prgline">&#37;</label>&nbsp;&nbsp;&nbsp;&nbsp;
-<label class="tooltip prgline">Кубовый остаток<span class="tooltiptext">Прогнозируемый кубовый остаток после завершения перегонки в литрах</span></label><input id='trest' type='text' value='8' disabled><label class="tooltip prgline">л</label>
+<label for="vlhp" class="tooltip prgline">Объем голов<span class="tooltiptext">Прогнозируемый выход голов в &#37;</span></label><input id='vlhp' type='text' value='8' onchange="set_num();"><label class="tooltip prgline">&#37;</label>&nbsp;&nbsp;&nbsp;&nbsp;
+<label for="vltp" class="tooltip prgline">Объем хвостов<span class="tooltiptext">Прогнозируемый выход хвостов в &#37;</span></label><input id='vltp' type='text' value='5' onchange="set_num();"><label class="tooltip prgline">&#37;</label>&nbsp;&nbsp;&nbsp;&nbsp;
+<label for="trest" class="tooltip prgline">Кубовый остаток<span class="tooltiptext">Прогнозируемый кубовый остаток после завершения перегонки в литрах</span></label><input id='trest' type='text' value='8' disabled><label class="tooltip prgline">л</label>
 </div>
 <label class="tooltip prgline" style="margin-top: 10px !important; padding-bottom: 0px !important; margin-bottom: 10px !important;">Информация о параметрах программы отбора
 <span class="tooltiptext">
@@ -663,29 +725,36 @@ Samovar v. <span id='version'>%v%</span>
 </div>
 <div class="container_row" style="border: 1px dashed #bbb; margin-bottom: 1em;">
 <div>
-<label class="tooltip prgline">Итоговое время отбора<span class="tooltiptext">Время, необходимое для ректификации спирта-сырца с заданными параметрами</span></label><input id='sum' type='text' value='' disabled>
+<label for="sum" class="tooltip prgline">Итоговое время отбора<span class="tooltiptext">Время, необходимое для ректификации спирта-сырца с заданными параметрами</span></label><input id='sum' type='text' value='' disabled>
 </div>
 </div>
 
 <div>
-<textarea cols="40" rows="15" id='WProgram1' name='WProgram1' style="visibility: hidden;position: absolute;width: 20px;"></textarea>
-<textarea cols="40" rows="15" id='WProgram' name='WProgram' style="visibility: hidden;position: absolute;width: 20px;">%WProgram%</textarea>
+<textarea cols="40" rows="15" id='WProgram1' name='WProgram1' style="visibility: hidden;position: absolute;width: 20px;" hidden></textarea>
+<textarea cols="40" rows="15" id='WProgram' name='WProgram' style="visibility: hidden;position: absolute;width: 20px;" hidden>%WProgram%</textarea>
 </div>
 
 <div class="container_row" style="border: 1px dashed #bbb; margin-bottom: 1em;">
 <div style="margin: 0 auto; width: 200px;">
 <input id='saveform' type='button' name='saveform' value='Сохранить расчет' onclick='SaveProgramToFile();' class="button">
 </div>
-<div style="margin: 0 auto; width: 200px;">
+<div class="file-upload-control" style="margin: 0 auto; width: 200px;">
 <label for="fileToLoad" class="button custom-file-upload">
     <i class="fa fa-cloud-upload"></i> Загрузить расчет 
 </label>
 <input type="file" id="fileToLoad" accept="text/plain" onchange="loadFile(this.files[0])" class="button"/>
 </div>
 </div>
-<div style="margin: 0 auto; width: 450px;">
+<div class="program-actions">
 <input id='setprogram' type='button' name='setprogram' value='Установить программу' onclick='set_program();' class="button">
+<input id='clearprogram' type='button' value='Очистить программу' onclick='SamovarApp.clearProgram();' class="button">
 <input id='return' type='button' name='return' value='На главную' onclick='javascript:location.href="index.htm"' class="button">
+</div>
+<div class="messages_box" style="display: none;" id="messagesBox">
+  <button type="button" class="messages-clear" style="position: absolute; top: 0; right: 0.5em; cursor: pointer" onclick='SamovarApp.clearMessages()' aria-controls="messages">
+    [x] очистить
+  </button>
+  <div class="messages_array" id="messages"></div>
 </div>
 </div>
 </form>

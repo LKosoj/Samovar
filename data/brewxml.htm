@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="ru">
 <head>
 <meta charset='utf-8'>
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -460,7 +460,7 @@ async function set_program(){
   try {
     let result = await SamovarApp.postProgram(document.forms.mainform);
     if (!result.ok) { alert(result.err || 'Программа не установлена'); return; }
-    alert("Программа отправлена.");
+    alert("Программа сохранена.");
   } catch (e) {
     alert('Ошибка сети: ' + e);
   }
@@ -477,7 +477,7 @@ Samovar v. <span id='version'>%v%</span>
 
 <div class="text">Программа затирания</div>
 
-<div style="margin: 20px auto; width: 200px;">
+<div class="file-upload-control" style="margin: 20px auto; width: 200px;">
 <label for="fileToLoad" class="button custom-file-upload">
     <i class="fa fa-cloud-upload"></i>Загрузить рецепт
 </label>
@@ -535,7 +535,7 @@ Samovar v. <span id='version'>%v%</span>
 </div>
 </div>
 
-<div style="margin: 0 auto; width: 450px;">
+<div class="program-actions">
 <input id='setprogram' type='button' name='setprogram' value='Установить программу' onclick='set_program();' class="button">
 <input id='return' type='button' name='return' value='На главную' onclick='javascript:location.href="index.htm"' class="button">
 </div>

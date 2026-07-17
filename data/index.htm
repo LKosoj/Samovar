@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="ru">
 
 <head>
   <meta charset='utf-8'>
@@ -50,8 +50,10 @@
     }
 
     var pwr_unit = "%pwr_unit%";
+    var powerInputMax = Number('%HeaterMaxPower%');
     var _lnIdx = 0;
     var IsCalmingPause = false;
+    var BootDegradedNotified = false;
 
     function check_program (str) {
       var arrayOfStrings = str.split("\n");
@@ -132,7 +134,7 @@
           SamovarApp.notify("set_program ERROR! " + (result.err || 'программа не установлена'), 0);
           return;
         }
-        SamovarApp.notify("Программа отправлена", 2);
+        SamovarApp.notify("Программа сохранена.", 2);
       } catch (e) {
         SamovarApp.notify("set_program ERROR! " + e, 0);
       }
@@ -140,22 +142,13 @@
 
 
     async function sendvoltage () {
-      document.getElementById('Voltage').value = document.getElementById('Voltage').value.replace(",",".");
-      var num = document.getElementById('Voltage').value;
-      if (!num.match(/^\d+\.\d+$/) && !num.match(/^-{0,1}\d+$/)) {
-        SamovarApp.notify("Введите значение!", 1);
-        return;
-      }
-      await SamovarApp.sendCommand('voltage=' + encodeURIComponent(num), { successMessage: 'Команда принята.' });
+      return await SamovarApp.sendPowerCommand('Voltage', pwr_unit, powerInputMax, { successMessage: 'Команда принята.' });
     };
 
     async function sendpumpspeed () {
-      var num = document.getElementById('pumpspeed').value.replace(",", ".");
-      if (!num.match(/^\d+\.\d+$/) && !num.match(/^-{0,1}\d+$/)) {
-        SamovarApp.notify("Введите скорость!", 1);
-        return;
-      }
-      await SamovarApp.sendCommand('pumpspeed=' + encodeURIComponent(num), { successMessage: 'Скорость отбора принята.' });
+      return await SamovarApp.sendNumericCommand('pumpspeed', 'pumpspeed', {
+        label: 'Скорость отбора', exclusiveMin: 0
+      }, { successMessage: 'Скорость отбора принята.' });
     };
 
 
@@ -163,12 +156,28 @@
     var pressureLabel, pressureValue;
 
 
-    async function loadDoc () {
-      await SamovarApp.pollAjax(function (myObj) {
+    function renderTelemetry(myObj) {
         {
           document.getElementById('version').textContent = myObj.version;
           document.getElementById('crnt_tm').textContent = myObj.crnt_tm;
           document.getElementById('stm').textContent = myObj.stm;
+
+          // Персистентный индикатор деградации загрузки: рендерится из каждого снимка
+          // телеметрии (не только один раз), поэтому виден и тем, кто открыл страницу
+          // уже после старта прошивки, а не только тем, кто застал сообщение в ленте.
+          var bootDegradedBanner = document.getElementById('boot_degraded_banner');
+          if (myObj.boot_degraded) {
+            document.getElementById('boot_degraded_reason').textContent = myObj.boot_degraded_reason;
+            bootDegradedBanner.style.display = 'block';
+            bootDegradedBanner.style.color = SamovarApp.cssVar('--detector-alarm-text');
+            bootDegradedBanner.style.backgroundColor = SamovarApp.cssVar('--detector-alarm-bg');
+            if (!BootDegradedNotified) {
+              SamovarApp.addMessage('Конфигурация загружена с ошибкой: ' + myObj.boot_degraded_reason, 1);
+              BootDegradedNotified = true;
+            }
+          } else {
+            bootDegradedBanner.style.display = 'none';
+          }
           document.getElementById('SteamTemp').innerHTML = myObj.SteamTemp.toFixed(3);
           document.getElementById('PipeTemp').innerHTML = myObj.PipeTemp.toFixed(3);
           document.getElementById('WaterTemp').innerHTML = myObj.WaterTemp.toFixed(3);
@@ -256,14 +265,6 @@
           var dt = myObj.PipeTemp - myObj.SteamTemp;
           document.getElementById('DeltaTemp').innerHTML = dt.toFixed(3);
 
-          if (myObj.Msg && myObj.Msg !== "") {
-            SamovarApp.addMessage(myObj.Msg, myObj.msglvl);
-          }
-
-          if (myObj.LogMsg && myObj.LogMsg !== "") {
-            console.log(myObj.crnt_tm + "; " + myObj.LogMsg);
-          }
-
           if (myObj.WthdrwlStatus > 0) {
             document.getElementById('start').value = "Следующая программа"
           } else {
@@ -281,11 +282,7 @@
             document.getElementById('add_param').textContent = "; ШИМ насоса воды: " + myObj.wp_spd;
           }
           
-          if (myObj.i2c_pump_present == 1) {
-            document.getElementById('i2c_status').innerHTML = (myObj.i2c_pump_running == 1) ? "Работает" : "Остановлен";
-            document.getElementById('i2c_remaining').innerHTML = myObj.i2c_pump_remaining_ml;
-            document.getElementById('i2c_speed_cur').innerHTML = myObj.i2c_pump_speed;
-          }
+          SamovarApp.renderI2cPumpStatus(myObj);
 
           var powerstr;
           var powerstyle;
@@ -312,7 +309,6 @@
           document.getElementById('pause').style.backgroundColor = pausestyle;
 
         }
-      });
     };
 
 
@@ -324,6 +320,11 @@
         a.innerText = "";
         if (i < 11) a.innerText = "0";
         a.innerText = a.innerText + (i - 1);
+        var rowActions = e[i].getElementsByClassName("program-row-action");
+        if (rowActions.length === 2) {
+          rowActions[0].setAttribute("aria-label", "Добавить строку после " + a.innerText);
+          rowActions[1].setAttribute("aria-label", "Удалить строку " + a.innerText);
+        }
       }
     }
 
@@ -345,13 +346,16 @@
 
       var num = document.createElement("label");
       num.className = "prglabel";
+      num.id = "index-program-row-" + _lnIdx;
       dl.appendChild(num);
 
-      num.insertAdjacentHTML("afterend", '<select id="ptype' + _lnIdx + '" name="ptype' + _lnIdx + '" onchange="set_bgcolor(' + _lnIdx + ');calc_program();"><option value="H">Головы</option><option value="B">Тело</option><option value="C">Предзахлеб</option><option value="T">Хвосты</option><option value="P">Пауза</option></select>');
+      num.insertAdjacentHTML("afterend", '<select id="ptype' + _lnIdx + '" name="ptype' + _lnIdx + '" aria-labelledby="index-program-row-' + _lnIdx + ' index-program-col-type" onchange="set_bgcolor(' + _lnIdx + ');calc_program();"><option value="H">Головы</option><option value="B">Тело</option><option value="C">Предзахлеб</option><option value="T">Хвосты</option><option value="P">Пауза</option></select>');
 
       var pvolume = document.createElement("input");
       pvolume.type = "text";
+      pvolume.id = "pvolume" + _lnIdx;
       pvolume.name = "pvolume" + _lnIdx;
+      pvolume.setAttribute("aria-labelledby", "index-program-row-" + _lnIdx + " index-program-col-volume");
       pvolume.value = arr[1];
       pvolume.style = 'margin-left: 2em !important';
       pvolume.setAttribute("onchange", "calc_program();");
@@ -359,13 +363,15 @@
 
       var pspeed = document.createElement("input");
       pspeed.type = "text";
+      pspeed.id = "pspeed" + _lnIdx;
       pspeed.name = "pspeed" + _lnIdx;
+      pspeed.setAttribute("aria-labelledby", "index-program-row-" + _lnIdx + " index-program-col-speed");
       pspeed.value = arr[2];
       pspeed.style = 'margin-left: 2em !important';
       pspeed.setAttribute("onchange", "calc_program();");
       dl.appendChild(pspeed);
 
-      pspeed.insertAdjacentHTML("afterend", '<select style="margin-left: 2em !important" id="pnum' + _lnIdx + '" name="pnum' + _lnIdx + '" onchange="calc_program()"><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option><option value="9">9</option><option value="10">10</option></select>');
+      pspeed.insertAdjacentHTML("afterend", '<select style="margin-left: 2em !important" id="pnum' + _lnIdx + '" name="pnum' + _lnIdx + '" aria-labelledby="index-program-row-' + _lnIdx + ' index-program-col-container" onchange="calc_program()"><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option><option value="9">9</option><option value="10">10</option></select>');
 
       var ptemp = document.createElement("span");
       // var ptemp = document.createElement("input");
@@ -378,7 +384,9 @@
 
       var pvolt = document.createElement("input");
       pvolt.type = "text";
+      pvolt.id = "pvolt" + _lnIdx;
       pvolt.name = "pvolt" + _lnIdx;
+      pvolt.setAttribute("aria-labelledby", "index-program-row-" + _lnIdx + " index-program-col-power");
       pvolt.value = arr[5];
       pvolt.style = 'margin-left: 2em !important';
       pvolt.setAttribute("onchange", "calc_program();");
@@ -397,17 +405,27 @@
       timeBlock.style = 'margin-left: 2em !important';
       dl.appendChild(timeBlock);
 
-      var plus = document.createElement("img");
-      plus.src = 'plus.png';
-      plus.setAttribute("width", "20");
+      var plus = document.createElement("button");
+      plus.type = "button";
+      plus.className = "program-row-action";
       plus.style = 'margin-left: 2em !important';
       plus.setAttribute("onclick", "addLine('prgln" + _lnIdx + "','H;0;0;0;0;0')");
+      var plusIcon = document.createElement("img");
+      plusIcon.src = 'plus.png';
+      plusIcon.width = 20;
+      plusIcon.alt = "";
+      plus.appendChild(plusIcon);
       dl.appendChild(plus);
 
-      var minus = document.createElement("img");
-      minus.src = 'minus.png';
-      minus.setAttribute("width", "20");
+      var minus = document.createElement("button");
+      minus.type = "button";
+      minus.className = "program-row-action";
       minus.setAttribute("onclick", "removeLine('prgln" + _lnIdx + "')");
+      var minusIcon = document.createElement("img");
+      minusIcon.src = 'minus.png';
+      minusIcon.width = 20;
+      minusIcon.alt = "";
+      minus.appendChild(minusIcon);
       dl.appendChild(minus);
 
       if (!obj) {
@@ -445,11 +463,11 @@
       e.insertAdjacentHTML("afterbegin", `
       <div class="flex_row program_header" style="font-size:18px; margin-bottom: 0.5em; margin-top: 0.5em" id="hdr">
         <div class="flex_row_center"><label class="tooltip">№</label></div>
-        <div class="flex_row_center"><label class="tooltip">Тип<span class="tooltiptext">Для режима Пауза время паузы в секундах задается в поле "Объем"</span></label></div>
-        <div class="flex_row_center"><label class="tooltip">Выход<span class="tooltiptext">Объем в мл</span></label></div>
-        <div class="flex_row_center"><label class="tooltip">Скорость<span class="tooltiptext">Скорость в литрах в час</span></label></div>
-        <div class="flex_row_center"><label class="tooltip">Тара<span class="tooltiptext">Номер ёмкости (нумерация начинается от 0)</span></label></div>
-        <div class="flex_row_center"><label class="tooltip">${programPwrLabel}</label></div>
+        <div class="flex_row_center"><label id="index-program-col-type" class="tooltip">Тип<span class="tooltiptext">Для режима Пауза время паузы в секундах задается в поле "Объем"</span></label></div>
+        <div class="flex_row_center"><label id="index-program-col-volume" class="tooltip">Выход<span class="tooltiptext">Объем в мл</span></label></div>
+        <div class="flex_row_center"><label id="index-program-col-speed" class="tooltip">Скорость<span class="tooltiptext">Скорость в литрах в час</span></label></div>
+        <div class="flex_row_center"><label id="index-program-col-container" class="tooltip">Тара<span class="tooltiptext">Номер ёмкости (нумерация начинается от 0)</span></label></div>
+        <div class="flex_row_center"><label id="index-program-col-power" class="tooltip">${programPwrLabel}</label></div>
         <div class="flex_row_center"><label class="tooltip">Время</label></div>
       </div>`);
       var p = document.getElementById("WProgram");
@@ -465,23 +483,26 @@
         var t = document.getElementById("ptype" + indx).value;
         let bckg = "#fff";
         if (t == "H") {bckg = "#80FFFA";}
-        else if (t == "B") {bckg = "#32CD3229";}
-        else if (t == "C") {bckg = "#FFFF0039";}
+        else if (t == "B") {bckg = "#B8E6B8";}
+        else if (t == "C") {bckg = "#FFF59D";}
         else if (t == "P") {bckg = "#C4C4C4";}
-        else if (t == "T") {bckg = "#8B451334";}
+        else if (t == "T") {bckg = "#D8B9A4";}
         l.style.backgroundColor = bckg;
+        l.style.color = '#17212B';
         if (indx + 1 < current_progNum) {
           l.style.fontStyle = 'italic';
         }
         if (indx + 1 == current_progNum) {
-          l.style.color = 'red';
+          l.style.color = '#8B0000';
           l.style.fontStyle = 'italic';
         }
         var e = l.childNodes;
         for (let q = 0; q < e.length; q++) {
           e[q].style.backgroundColor = bckg;
+          e[q].style.color = '#17212B';
+          e[q].style.borderColor = '#17212B';
           if (current_progNum === indx + 1) {
-            e[q].style.color = 'red';
+            e[q].style.color = '#8B0000';
             e[q].style.fontStyle = 'italic';
           }
           if (indx + 1 < current_progNum) {
@@ -507,11 +528,17 @@
     };
 
     window.onload = function() {
-      SamovarApp.init({ threshold: 3 });
-      getProgram();
-      setPowerUnit();
-      SamovarApp.addLuaButtons();
-      SamovarApp.startPollLoop(loadDoc, 2000);
+      SamovarApp.startTelemetryPage(renderTelemetry, {
+        threshold: 3,
+        onReady: function() {
+          getProgram();
+          setPowerUnit();
+          SamovarApp.addLuaButtons();
+        },
+        storeMessageHistory: true,
+        dynamicThemeTitle: false,
+        implicitSystemTheme: false
+      });
     };
 
     document.addEventListener('DOMContentLoaded', function() {
@@ -534,24 +561,25 @@
 <body>
 
   <button type="button" id="themeToggle" class="theme-toggle" onclick="SamovarApp.toggleTheme()" title="Переключить тему">☾</button>
-  <div style="position: absolute; top: 0.3em; left: 0.5em; font-size: 1em; font-weight: bold; color: var(--text-history-link); text-decoration: underline; cursor: pointer" onclick='SamovarApp.showHistory()'>История</div>
+  <button type="button" class="history-trigger" style="position: absolute; top: 0.3em; left: 0.5em; font-size: 1em; font-weight: bold; color: var(--text-history-link); text-decoration: underline; cursor: pointer" onclick='SamovarApp.showHistory()' aria-controls="historyBox" aria-expanded="false">История</button>
   <div class="history_box" style="display: none;" id="historyBox">
-    <div style="position: absolute; right: 0.5em; top: 0.4em; z-index: 80000; size: 0.8em; font-style: italic; color: var(--text-history-action); cursor: pointer" onclick='SamovarApp.clearHistory()'>
+    <button type="button" class="history-clear" style="position: absolute; right: 0.5em; top: 0.4em; z-index: 80000; size: 0.8em; font-style: italic; color: var(--text-history-action); cursor: pointer" onclick='SamovarApp.clearHistory()'>
       [x] очистить историю
-    </div>
+    </button>
     <div class="history_array" id="historyList"></div>
   </div>
   
   <form action='none' onsubmit='return false' name="mainform" id="mainform">
 
     <div class="tab">
-      <input type='button' class="tablinks active" onclick="SamovarApp.openTab(event, 'Main');" value="Ректификация">
-      <input type='button' class="tablinks" onclick="SamovarApp.openTab(event, 'Prog');" value="Программа">
-      <input type='button' class="tablinks" onclick="SamovarApp.openTab(event, 'Other');" value="Дополнительно">
+      <input type='button' class="tablinks active" onclick="SamovarApp.openTab(event, 'Main');" value="Ректификация" aria-pressed="true">
+      <input type='button' class="tablinks" onclick="SamovarApp.openTab(event, 'Prog');" value="Программа" aria-pressed="false">
+      <input type='button' class="tablinks" onclick="SamovarApp.openTab(event, 'Other');" value="Дополнительно" aria-pressed="false">
       <input type='button' class="tablinks" onclick="location.href='/i2cstepper.htm';" value="I2CStepper" style="display: %I2CStepperTab%;">
+      <input type='button' class="tablinks" onclick="SamovarApp.openTab(event, 'I2CPump');" value="Внешний насос" style="display: %I2CPumpTab%;" aria-pressed="false">
     </div>
 
-    <div id="Main" class="tabcontent" style="display: block;">
+    <div id="Main" class="tabcontent" style="display: block;" aria-hidden="false">
 
       <div class="container_row" style="justify-content: space-between; font-size: 1em; margin-bottom: 0.5em;">
         <div style="display: flex; flex-direction: row; justify-content: flex-start; align-items: center; font-weight: bold">
@@ -570,9 +598,9 @@
           </div>
 
           <div class="messages_box" style="display: none;" id="messagesBox">
-            <div style="position: absolute; height: 0.6em; top: 0; right: 0.5em; cursor: pointer" onclick='SamovarApp.clearMessages()'>
+            <button type="button" class="messages-clear" style="position: absolute; top: 0; right: 0.5em; cursor: pointer" onclick='SamovarApp.clearMessages()' aria-controls="messages">
               [x] очистить
-            </div>
+            </button>
             <div class="messages_array" id="messages"></div>
           </div>
         </div>
@@ -581,20 +609,24 @@
         </div>
       </div>
 
+      <div id="boot_degraded_banner" class="container_row" style="display: none; margin-bottom: 1em; padding: 0.5em 1em; border-radius: 5px; font-weight: bold;">
+        Конфигурация загружена с ошибкой: <span id="boot_degraded_reason"></span>
+      </div>
+
       <div class="container_row" style="border: 1px dashed #bbb; margin-bottom: 1em;">
 
         <div class="container_column" style="flex: 1.1; padding-left: 2em;">
-          <div class="text" style="color: %PipeColor%;">
+          <div class="text" style="text-decoration-line: underline; text-decoration-color: %PipeColor%;">
             Т в царге: &nbsp;&nbsp;
             <span id='PipeTemp' style="font-size: xx-large;"></span>
             &#176;C
           </div>
-          <div class="text" style="color: %SteamColor%;">
+          <div class="text" style="text-decoration-line: underline; text-decoration-color: %SteamColor%;">
             Т пара: &nbsp;&nbsp;
             <span id='SteamTemp' style="font-size: xx-large;"></span>
             &#176;C
           </div>
-          <div class="text" style="color: black;">
+          <div class="text" style="color: var(--text-strong);">
             &#916; температур:&nbsp;&nbsp;
             <span id='DeltaTemp' style="font-size: xx-large;"></span>
             &#176;C
@@ -602,17 +634,17 @@
         </div>
 
         <div class="container_column" style="flex: 1; align-items: flex-end; padding-right: 2em;">
-          <div class="text" style="color: %WaterColor%;">
+          <div class="text" style="text-decoration-line: underline; text-decoration-color: %WaterColor%;">
             Т воды: &nbsp;&nbsp;
             <span id='WaterTemp' style="font-size: xx-large;"></span>
             &#176;C
           </div>
-          <div class="text" style="color: %TankColor%;">
+          <div class="text" style="text-decoration-line: underline; text-decoration-color: %TankColor%;">
             Т в кубе: &nbsp;&nbsp;
             <span id='TankTemp' style="font-size: xx-large;"></span>
             &#176;C
           </div>
-          <div class="text" style="color: %ACPColor%;">
+          <div class="text" style="text-decoration-line: underline; text-decoration-color: %ACPColor%;">
             Т в ТСА: &nbsp;&nbsp;
             <span id='ACPTemp' style="font-size: xx-large;"></span>
             &#176;C
@@ -677,7 +709,7 @@
         </div>
         <div id='VoltH2' class="container_row" style="justify-content: center; margin-top: 1em;">
           <div class="flex_row">
-            <span class="text" id='set_power_label'></span>
+            <label class="text" id='set_power_label' for="Voltage"></label>
             <input name='Voltage' id='Voltage' type='text' inputmode='decimal' value=''>
           </div>
           <div class="flex_row" style="padding-bottom: 0.5em;">
@@ -709,6 +741,12 @@
         <span class='dvcs'>Системные параметры: Heap=<span id='heap'></span>; BME temp=<span id='bme_temp'></span>; RSSI = <span id='rssi'></span>; Свободно: <span id='fr_bt'></span><span id='add_param'></span></span>
       </div>
 
+      <section id='i2c_pump_status' class='container_row' aria-label='Состояние I2C-насоса' hidden>
+        <span class='dvcs'>I2C-насос: <span id='i2c_status'>Не подключён</span></span>
+        <span class='dvcs'>Осталось: <span id='i2c_remaining'>0</span> мл</span>
+        <span class='dvcs'>Скорость: <span id='i2c_speed_cur'>0</span> шаг/с</span>
+      </section>
+
       <div class="container_column" style="margin-bottom: 1em;">
         <div class="container_row" style="justify-content: space-around; align-items: center;">
           <input id='power' type='button' name='power' value='Включить нагрев' onclick='if (this.value == "Выключить нагрев" && !confirm("Выключить нагрев?")) return false; SamovarApp.sendCommand("power=1"); return false;' class="button">
@@ -724,7 +762,7 @@
 
     </div>
 
-    <div id="Prog" class="tabcontent">
+    <div id="Prog" class="tabcontent" aria-hidden="true">
       <div class="text" style="margin-top: 1em; margin-bottom: 1em">Программа отбора:</div>
 
       <div class="prg" id="prg"></div>
@@ -739,15 +777,17 @@
         <div style="border: 1px dashed #bbb; padding: 1em; margin-top: 1em; margin-bottom: 1em; background-color: var(--bg-program-panel)">
 
           <details class="spoiler">
-            <summary>Описание программы отбора в текстовом формате для сохранения в облаке:</summary>
+        <summary>Описание программы отбора в текстовом формате для сохранения в облаке:</summary>
             <div class="spoiler-content">
+              <div><label for="Descr">Описание программы отбора:</label></div>
               <textarea cols="40" rows="5" id='Descr' name='Descr' maxlength='250'>%Descr%</textarea>
             </div>
           </details>
 
           <details class="spoiler">
-            <summary>Программа отбора:</summary>
+        <summary>Программа отбора:</summary>
             <div class="spoiler-content">
+              <div><label for="WProgram">Текст программы отбора:</label></div>
               <textarea cols="40" rows="5" id='WProgram' name='WProgram'>%WProgram%</textarea>
               <ul>
                 <li style="font-size: 1em; font-weight: bold; font-style: italic; margin-top: 0.3em">
@@ -808,14 +848,15 @@
       <div class="container_row" style="justify-content: space-around; align-items: center; margin-top: 2em; margin-bottom: 1em">
         <input id='return' type='button' name='program' value='Расчитать программу' onclick='javascript:location.href="program.htm"' class="button">
         <input id='setprogram' type='button' name='setprogram' value='Установить программу' onclick='set_program();' class="button">
+        <input id='clearprogram' type='button' value='Очистить программу' onclick='SamovarApp.clearProgram();' class="button">
       </div>
     </div>
 
-    <div id="Other" class="tabcontent">
+    <div id="Other" class="tabcontent" aria-hidden="true">
       <div style="text-align: center;">
         <div class="text" id='pmpspd'>
-          <span class="tooltip">Скорость отбора:<span class="tooltiptext">Скорость установить можно при выполняющейся
-              программе отбора. Установка скорости влияет только на выполняющуюся строку программы.</span></span>
+          <label for="pumpspeed" class="tooltip">Скорость отбора:<span class="tooltiptext">Скорость установить можно при выполняющейся
+              программе отбора. Установка скорости влияет только на выполняющуюся строку программы.</span></label>
           <input name='pumpspeed' id='pumpspeed' type='text' inputmode='decimal' value=''> л/ч
           <input id='Setpmpspd' type='button' name='Setpmpspd' value='Установить' onclick='sendpumpspeed();' class="button">
         </div>
@@ -839,11 +880,29 @@
           <div class="container_column" style="flex: 1.1; padding-left: 2em;">
             <div class="container_row" style="justify-content: space-around; align-items: center; display: block;" id="lua_btn_ln"></div>
             <div class="container_row" style="justify-content: space-around; align-items: center;" id="lua_str_d">
+              <label for="lua_str_i">Lua:</label>
               <input name='lua_str_i' id='lua_str_i' type='text' value='' style='padding: 5px; width: 200px; margin-bottom: 10px; margin-left: 100px;'>
               <input type="button" name="lua_str_b" value="Выполнить Lua" class="button" onclick="SamovarApp.runLuaString();" style='margin-bottom: 20px; margin-right: 100px;'>
             </div>
             <div class="container_row" style="margin-top: 10px !important; margin-bottom: 10px !important;"><span>Статус Lua:</span><span id="Lstatus"></span></div>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="I2CPump" class="tabcontent" aria-hidden="true">
+      <div class="container_column" style="border: 1px dashed #bbb; margin-bottom: 1em; padding: 1em;">
+        <div class="text">
+          <label for="i2c_speed">Скорость отбора (л/ч):</label>
+          <input id='i2c_speed' type='text' inputmode='decimal' value='0' style="width: 6em;">
+        </div>
+        <div class="text" style="margin-top: 0.5em;">
+          <label for="i2c_volume">Объём (мл):</label>
+          <input id='i2c_volume' type='text' inputmode='decimal' value='0' style="width: 6em;">
+        </div>
+        <div class="container_row" style="justify-content: space-around; align-items: center; margin-top: 1em;">
+          <input type='button' class="button" value="Отправить" onclick='SamovarApp.sendI2cPump();'>
+          <input type='button' class="button" value="Стоп" onclick='SamovarApp.stopI2cPump();'>
         </div>
       </div>
     </div>
