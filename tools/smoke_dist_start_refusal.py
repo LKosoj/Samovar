@@ -139,6 +139,12 @@ static Setup SamSetup;
 
 static void heater_boost_output_off() {}
 
+// [БК п.6] Плато DistTimeF вынесено в distiller.h::dist_plateau_finish_due() и
+// зовётся из тела distiller_proc(); здесь плато не по теме - управляемая заглушка
+// (два значения), не static: единственный вызов лежит внутри вклеенного тела.
+static bool plateauFinishDueStub = false;
+bool dist_plateau_finish_due() { return plateauFinishDueStub; }
+
 static int updateTimePredictorCalls = 0;
 static void updateTimePredictor() { updateTimePredictorCalls++; }
 
@@ -154,14 +160,18 @@ static uint8_t ProgramNum = 0;
 static uint8_t ProgramLen = 0;
 static bool program_type_empty(ProgramType value) { return value == PROGRAM_TYPE_NONE; }
 
-static float get_alcohol(float t) { return 100.0f - t; }
-static float get_steam_alcohol(float t) { return 100.0f - t; }
+// [9b] distiller_proc() теперь безусловно зовёт program_threshold_row_done()
+// (общий с БК хелпер, distiller.h) - без заглушки вклеенное тело не
+// скомпилируется. Все сценарии этого файла возвращаются до этой строки
+// (см. заголовок файла), поэтому конкретное значение не важно - фиксируем
+// false, как самый безопасный вариант ("строка ещё не завершена").
+static bool program_threshold_row_done(const WProgram&) { return false; }
+// [9b] get_alcohol/get_steam_alcohol больше не вызываются напрямую из
+// distiller_proc() - эта логика теперь внутри program_threshold_row_done()
+// (заглушённой выше), поэтому прежние стабы здесь стали неиспользуемыми и
+// убраны (иначе -Werror=unused-function).
 
-static float d_s_temp_finish = 0;
-static unsigned long d_s_time_min = 0;
 
-static int sendMsgCalls = 0;
-static void SendMsg(const String&, MESSAGE_TYPE) { sendMsgCalls++; }
 
 #define vTaskDelay(x) do { (void)(x); } while (0)
 #define portTICK_PERIOD_MS 1
@@ -196,7 +206,6 @@ static void reset_all() {
   distillerFinishCalls = 0;
   ProgramNum = 0;
   ProgramLen = 0;
-  sendMsgCalls = 0;
   TankSensor = Sensor();
   WaterSensor = Sensor();
   SamSetup = Setup();
