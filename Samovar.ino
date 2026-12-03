@@ -1005,6 +1005,12 @@ static void tick_update_clock_strings() {
   }
 }
 
+// При паузе скорость строки нужна для продолжения, но фактический отбор равен нулю.
+static float reported_withdrawal_rate() {
+  if (Samovar_Mode == SAMOVAR_RECTIFICATION_MODE && (PauseOn || program_Pause || program_Wait)) return 0;
+  return ActualVolumePerHour;
+}
+
 // Хвостовые 18 полей строки лога (14-24 из 25), общие для активного процесса
 // (tick_publish_log_line, ниже) и для простоя (build_idle_v34_line(), FS.ino, V34 раз в 5 с).
 // Не принимает параметров, не пишет CalculatedTargetFR - единственный писатель этой глобали
@@ -1016,7 +1022,7 @@ static String format_v34_tail_fields() {
   s += ",";
   s += format_float(ACPSensor.avgTemp, 3);
   s += ",";
-  s += format_float(ActualVolumePerHour, 3);
+  s += format_float(reported_withdrawal_rate(), 3);
   s += ",";
   // format_float(v, 2), а не (String)current_power_volt: тот же вывод для штатных значений,
   // но с клампом от мусора датчика/регулятора, как у остальных полей этой функции.
@@ -3856,7 +3862,7 @@ static String build_mqtt_log_line() {
   line += ",";
   line += String(current_power_p);
   line += ",";
-  line += format_float(ActualVolumePerHour, 3);
+  line += format_float(reported_withdrawal_rate(), 3);
   return line;
 }
 
@@ -5423,7 +5429,7 @@ static RuntimeAjaxSnapshotResult captureAjaxTelemetrySnapshot(
   snapshot.useDetector = SamSetup.useDetector;
   snapshot.beerBrewOrder = SamSetup.BeerBrewOrder;
   snapshot.volumeAll = get_liquid_volume();
-  snapshot.actualVolumePerHour = ActualVolumePerHour;
+  snapshot.actualVolumePerHour = reported_withdrawal_rate();
   snapshot.powerOn = PowerOn;
   snapshot.pauseOn = PauseOn;
   snapshot.beerPaused = beerManualPause;  // [Пиво 02.09 C2]

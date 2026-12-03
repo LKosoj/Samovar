@@ -38,7 +38,7 @@ BROWSER_TEST = r'''async page => {
     Status: "Готов", Lstatus: "", TimeRemaining: 0,
     TotalTime: 0, alc: 0, stm_alc: 0, ISspd: 0, wp_spd: 0, i2c_pump_present: 0,
     i2c_pump_running: 0, i2c_pump_remaining_ml: 0, i2c_pump_speed: 0, PowerOn: 0,
-    heaterAlarmLatched: 0, heaterAlarmReason: '', latestMessageSequence: 0
+    heaterAlarmLatched: 0, heaterAlarmReason: '', latestMessageSequence: 0, sessionId: 0
   };
   const remainingAttack = '<img src=x onerror="window.__i2cInjected=1">';
   const speedAttack = '<img src=x onerror="window.__i2cInjected=2">';
@@ -172,6 +172,19 @@ BROWSER_TEST = r'''async page => {
 
   scenario = "animation/rectification-heads";
   await page.goto(baseUrl + "/index.htm", { waitUntil: "load" });
+  await page.evaluate(base => {
+    const rotor = document.querySelector('#sec-scheme [data-on="_pumpOn"]');
+    for (const [type, pause, rate, rotating] of [
+      ["B", 0, 0.5, true], ["P", 0, 0, false],
+      ["B", 0, 1.75, true], ["B", 1, 0, false], ["B", 0, 1.75, true]
+    ]) {
+      SamovarApp.renderScheme({ ...base, PowerOn: 1, WthdrwlStatus: 1,
+        PrgType: type, PauseOn: pause, ActualVolumePerHour: rate });
+      if (rotor.classList.contains("is-on") !== rotating) {
+        throw new Error("Состояние насоса при скорости " + rate + " на строке " + type);
+      }
+    }
+  }, base);
   const rectAnimation = await page.evaluate(base => {
     const state = Object.assign({}, base, {
       PowerOn: 1, WthdrwlStatus: 1, ActualVolumePerHour: 1.5,

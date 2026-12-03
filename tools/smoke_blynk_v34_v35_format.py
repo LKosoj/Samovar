@@ -119,7 +119,7 @@ if samovar:
         tail_body,
         [
             "format_float(ACPSensor.avgTemp, 3)",
-            "format_float(ActualVolumePerHour, 3)",
+            "format_float(reported_withdrawal_rate(), 3)",
             "format_float(current_power_volt, 2)",
             "format_float(WFflowRate, 2)",
             "format_float(get_alcohol(TankSensor.avgTemp), 2)",

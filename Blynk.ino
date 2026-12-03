@@ -155,7 +155,7 @@ static void write_blynk_mode_json(Print& out, const AjaxTelemetrySnapshot& s) {
   bool first = true;
   out.print('{');
   jsonFieldRaw(out, first, "rb", s.rebootBootId);
-  jsonFieldBool(out, first, "ra", s.rebootAllowed);
+  jsonFieldRaw(out, first, "ra", s.rebootAllowed ? "true" : "false");
   jsonFieldRaw(out, first, "st", s.statusInt);
   jsonFieldRaw(out, first, "pn", s.programIndex + 1);
   jsonFieldRaw(out, first, "cap", s.currentCapacity);
