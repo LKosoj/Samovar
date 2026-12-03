@@ -136,18 +136,36 @@
       return program_error(str) === '';
     }
 
-    // Программы 6.x писали «Устройства» в 4 поля: тип^скорость^работа^пауза. В 7.00 их 5:
-    // тип^обороты I2C-мешалки^мл/ч I2C-насоса^работа^пауза. Скорость старой мешалки на реле
-    // не влияла, поэтому обороты и насос становятся 0 - работа через реле.
+    // Программы 6.x писали «Устройства» в 4 поля: тип^скорость^работа^пауза (иногда без 5-й колонки датчика),
+    // а также могли указывать неиспользуемые Temp/Time (например B;98;60;... или M;52;1;...).
     function convert_legacy_program () {
       var area = document.getElementById('WProgram');
       var converted = 0;
-      var lines = area.value.split("\n").map(function(line) {
-        var fields = line.split(";");
-        if (fields.length != 5) return line;
+      var lines = area.value.replace(/\r\n?/g, "\n").split("\n").map(function(line) {
+        var trimmed = line.trim();
+        if (!trimmed) return line;
+        var fields = trimmed.split(";");
+        var isLegacy = false;
+        if (fields.length == 4 && fields[0] !== 'L') {
+          fields.push('0');
+          isLegacy = true;
+        }
+        if (fields.length != 5 || fields[0] === 'L') return line;
         var device = fields[3].split("^");
-        if (device.length != 4 || device.some(function(v) { return v.trim() === '' || !Number.isFinite(Number(v)); })) return line;
-        fields[3] = [device[0], '0', '0', device[2], device[3]].join("^");
+        if (device.length == 4 && !device.some(function(v) { return v.trim() === '' || !Number.isFinite(Number(v)); })) {
+          var devType = Number(device[0]);
+          if (devType === 0) {
+            fields[3] = '0^0^0^0^0';
+          } else {
+            var rpm = (devType & 1) ? device[1].trim() : '0';
+            fields[3] = [device[0].trim(), rpm, '0', device[2].trim(), device[3].trim()].join("^");
+          }
+          isLegacy = true;
+        }
+        if (!isLegacy) return line;
+        if (fields[0] === 'B') fields[1] = '0';
+        else if (fields[0] === 'M' || fields[0] === 'C') fields[2] = '0';
+        else if (fields[0] === 'W') { fields[1] = '0'; fields[2] = '0'; }
         converted++;
         return fields.join(";");
       });

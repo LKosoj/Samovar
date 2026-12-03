@@ -99,8 +99,25 @@ int main() {
   check(parse_row("P;65;10;3^0^0^30^10;0", row) &&
         row.capacity_num == 3 && row.Speed == 0.0f && row.Param == 0.0f,
         "реле 2 мешалки и реле 1 насоса не сохранились вместе");
-  check(!parse_row("P;65;10;1^-1^30^60;0", row),
-        "удалённый четырёхчастный формат устройства всё ещё принимается");
+  check(parse_row("P;65;10;1^-20^30^60;0", row) &&
+        row.capacity_num == 1 && row.Speed == -20.0f && row.Param == 0.0f &&
+        row.Volume == 30 && row.Power == 60,
+        "старый четырёхчастный формат устройства (6.x) должен приниматься");
+  check(parse_row("B;98;60;0^20^1^1;0", row) &&
+        row.WType == 'B' && row.Temp == 0.0f && row.Time == 60.0f &&
+        row.capacity_num == 0 && row.Speed == 0.0f && row.Volume == 0 && row.Power == 0,
+        "старая строка B с температурой и ненулевыми полями при devType=0 должна нормализоваться");
+  check(parse_row("M;52;5;1^0^0^0", row) &&
+        row.WType == 'M' && row.Temp == 52.0f && row.Time == 0.0f &&
+        row.capacity_num == 1 && row.Volume == 0 && row.Power == 0 && row.TempSensor == 0,
+        "старая 4-колоночная строка M с постоянной работой мешалки должна приниматься");
+  check(parse_row("P;65;10;1^0^0^0^0;0", row) &&
+        row.capacity_num == 1 && row.Volume == 0 && row.Power == 0,
+        "постоянная работа устройства (onTime=0, offTime=0) должна приниматься");
+  check(!parse_row("P;65;10;1^0^0^0^10;0", row),
+        "расписание с нулевым временем работы и ненулевой паузой обязано отвергаться");
+  check(!parse_row("P;65;10;1^30^60;0", row),
+        "битый трёхчастный формат устройства обязан отвергаться");
 
   // Разумное значение выдержки (мин) - должно пройти и сохраниться как есть.
   check(parse_row("P;65;90;0^0^0^0^0;0", row), "нормальная выдержка 90 мин должна пройти");
@@ -155,7 +172,7 @@ def build_harness(program_io: str) -> str:
     )
     harness = harness.replace(
         "@PROGRAM_PARSE_BEER_DEVICE@",
-        "static bool program_parse_beer_device(char* token, long& devType, long& mixerRpm, long& pumpMlHour, long& onTime, long& offTime) {"
+        "static bool program_parse_beer_device(char* token, long& devType, long& mixerRpm, long& pumpMlHour, long& onTime, long& offTime, bool* legacyFormat = nullptr) {"
         + device + "}",
     )
     harness = harness.replace(

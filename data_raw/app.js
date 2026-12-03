@@ -204,7 +204,7 @@
   }
 
   function beerScheduledDeviceValid(device) {
-    return device[0] >= 1 && device[0] <= 3 && device[3] > 0 &&
+    return device[0] >= 1 && device[0] <= 3 && (device[3] > 0 || device[4] === 0) &&
       ((device[0] & 1) || device[1] === 0) &&
       ((device[0] & 2) || device[2] === 0) && device[2] >= 0;
   }

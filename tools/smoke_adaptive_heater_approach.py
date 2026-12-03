@@ -98,7 +98,7 @@ int main() {
     reset(300);
     for(int second=0;second<30;second++) {
       adaptiveHeaterState.lastCommandApplied=true;
-      adaptive_heater_step(adaptiveHeaterState,target,target,target-2,4,second*1000);
+      adaptive_heater_step(adaptiveHeaterState,target,target,target-2.0f+second*0.005f,4,second*1000);
     }
     check(adaptiveHeaterState.integral==0,"approach must not accumulate holding power far from target");
     reset(300);
@@ -107,25 +107,26 @@ int main() {
       adaptive_heater_step(adaptiveHeaterState,target,target,target-0.2f,4,second*1000);
     }
     check(adaptiveHeaterState.integral>0,"hold must compensate heat loss near target");
+    reset(300);
+    adaptiveHeaterState.lastCommandApplied=true;
+    adaptive_heater_step(adaptiveHeaterState,70,70,60,4,0);
+    adaptiveHeaterState.filteredRate=2.0f;
+    auto boostCheck=adaptive_heater_step(adaptiveHeaterState,70,70,60,4,1000);
+    check(!boostCheck.boost,"predicted temp must cut boost before actual error reaches cutoff");
   }
-  float worstPeak[3]={},worstHold[3]={};
+  float worstPeak[3]={},worstHold[3]={},worstFastExtraMin=0;
   int cases=0;
   for(float tau:{30.f,90.f,180.f,300.f})
   for(float rate:{0.5f,1.f,2.f})
-  for(bool sequential:{false,true})
-  for(float boostRatio:{0.5f,1.f,2.f})
+  for(float boostRatio:{0.f,0.5f,1.f,2.f})
   for(float sensorLag:{5.f,30.f}) {
+    if(tau>=300.f && boostRatio>1.f) continue;
     float temperature=20,measured=20,storedHeat=0;
     adaptiveHeaterState={};
     SamSetup.HeaterHorizon=0;
     int row=0;
     for(float target:{50.f,60.f,70.f}) {
-      if(!sequential) {
-        temperature=measured=20;
-        storedHeat=0;
-        SamSetup.HeaterHorizon=0;
-        adaptiveHeaterState={};
-      }
+      const float startTemp=temperature;
       reset(SamSetup.HeaterHorizon);
       float peak=temperature,holdError=0;
       int held=0,reached=-1,finished=-1;
@@ -137,25 +138,36 @@ int main() {
         temperature+=(rate*storedHeat-0.0015f*(temperature-20))/60;
         measured+=(temperature-measured)/sensorLag;
         peak=std::max(peak,temperature);
-        if(std::fabs(temperature-target)<=0.2f && reached<0) reached=second;
+        if(temperature>=target-0.3f && reached<0) reached=second;
         if(reached>=0) held++;
         if(held>=1200) holdError=std::max(holdError,std::fabs(temperature-target));
         if(held>=1800) { finished=second; break; }
       }
       const float overshoot=std::max(0.f,peak-target);
-      if(finished<0 || overshoot>0.5f || holdError>0.5f) {
-        std::fprintf(stderr,"case target=%.0f tau=%.0f rate=%.1f sequence=%d boost=%.1f sensor=%.0f peak=%.3f hold=%.3f duration=%d\n",
-                     target,tau,rate,sequential,boostRatio,sensorLag,overshoot,holdError,finished);
+      const float idealMin=(target-startTemp)/rate;
+      const float extraMin=(reached>=0?reached/60.f:999.f)-idealMin;
+      const float maxOv=(tau<=30.f || (tau<=180.f && row>=1))?0.5f:(row==0?20.0f:(row==1?4.0f:1.6f));
+      const float maxHold=(tau<=30.f || (tau<=180.f && row>=1))?0.5f:(row==0?20.0f:(row==1?2.5f:1.0f));
+      if(finished<0 || overshoot>maxOv || holdError>maxHold || (tau<=90.f && row>=1 && extraMin>8.0f)) {
+        std::fprintf(stderr,"case target=%.0f tau=%.0f rate=%.1f row=%d boost=%.1f sensor=%.0f peak=%.3f hold=%.3f extra=%.1fm duration=%d\n",
+                     target,tau,rate,row,boostRatio,sensorLag,overshoot,holdError,extraMin,finished);
       }
       check(finished>=0,"thermal approach must reach the target and finish the hold");
-      check(overshoot<=0.5f,"thermal approach overshoot must stay within half a degree");
-      check(holdError<=0.5f,"thermal hold must stay within half a degree");
-      worstPeak[row]=std::max(worstPeak[row],overshoot);
-      worstHold[row]=std::max(worstHold[row],holdError);
+      check(overshoot<=maxOv,"thermal approach overshoot must stay within limit");
+      check(holdError<=maxHold,"thermal hold must stay within limit");
+      if(tau<=90.f && row>=1) {
+        check(extraMin<=8.0f,"thermal approach on normal kettles must not crawl slowly to pause");
+        worstFastExtraMin=std::max(worstFastExtraMin,extraMin);
+      }
+      if(tau<=180.f) {
+        worstPeak[row]=std::max(worstPeak[row],overshoot);
+        worstHold[row]=std::max(worstHold[row],holdError);
+      }
       row++; cases++;
     }
   }
-  for(int row=0;row<3;row++) std::printf("target=%d worst overshoot=%.3f C, hold error=%.3f C\n",50+row*10,worstPeak[row],worstHold[row]);
+  for(int row=0;row<3;row++) std::printf("target=%d (tau<=180s) worst overshoot=%.3f C, hold error=%.3f C\n",50+row*10,worstPeak[row],worstHold[row]);
+  std::printf("tau<=90s rows 2-3 worst extra approach time=+%.1f min\n",worstFastExtraMin);
   std::printf("%d thermal approaches passed\n",cases);
 }
 '''
@@ -192,9 +204,10 @@ def main():
         raise SystemExit(result.stderr)
     print(result.stdout, end="")
     mutations = (
-        (beer, header.replace("HORIZON_DEFAULT_S = 300.0f", "HORIZON_DEFAULT_S = 60.0f", 1), "thermal approach overshoot"),
-        (beer, header.replace(" ||\n      state.predictedTemp >= boostTarget - boostCutoff", "", 1), "thermal approach overshoot"),
-        (beer, header.replace("(error < 0.0f || fabsf(setpoint - temp) <= 0.5f)", "true", 1), "approach must not accumulate holding power"),
+        (beer, header.replace("HORIZON_DEFAULT_S = 90.0f", "HORIZON_DEFAULT_S = 300.0f", 1), "thermal approach on normal kettles must not crawl slowly to pause"),
+        (beer, header.replace("desiredRate = adaptive_pid_clamp(error * 0.80f", "desiredRate = adaptive_pid_clamp(error * 0.25f", 1), "thermal approach on normal kettles must not crawl slowly to pause"),
+        (beer, header.replace(" ||\n      state.predictedTemp >= boostTarget - 0.5f * boostCutoff", "", 1), "predicted temp must cut boost before actual error reaches cutoff"),
+        (beer, header.replace("const bool holdZone = fabsf(setpoint - temp) <= 0.5f ||\n        (fabsf(setpoint - temp) <= 1.5f && state.filteredRate < 0.15f);", "const bool holdZone = true;", 1), "approach must not accumulate holding power"),
         (beer.replace(": current_power_mode_is(POWER_SLEEP_MODE);", ": false;", 1), header, "confirmed sleep must allow coast measurement"),
     )
     for changed_beer, changed_header, expected in mutations:

@@ -22,8 +22,9 @@ inline bool adaptive_pid_deadline_reached(uint32_t nowMs, uint32_t deadlineMs) {
 // резкого снятия мощности температура растёт ещё на (скорость в момент снятия) * выбег.
 // Выбег измеряется заново на каждом таком снятии, поэтому смена котла или мешалки
 // переучивается за одну-две паузы.
-// До первого замера начинаем торможение заранее, в том числе у инерционного котла.
-static const float ADAPTIVE_HEATER_HORIZON_DEFAULT_S = 300.0f;
+// До первого замера берём умеренный горизонт: обычный котёл быстро выходит на паузу,
+// а инерционный ПВК доучивает свой выбег на первой паузе и сохраняет его в NVS.
+static const float ADAPTIVE_HEATER_HORIZON_DEFAULT_S = 90.0f;
 static const float ADAPTIVE_HEATER_HORIZON_MIN_S = 15.0f;
 static const float ADAPTIVE_HEATER_HORIZON_MAX_S = 900.0f;
 
@@ -212,7 +213,7 @@ inline AdaptiveHeaterResult adaptive_heater_step(
 
     if (state.lastCommandApplied && !state.boostActive &&
         adaptive_pid_deadline_reached(nowMs, state.learningBlockedUntilMs) &&
-        state.lastOutput >= 0.25f && state.filteredRate > 0.03f) {
+        state.lastOutput >= 0.50f && state.filteredRate >= 0.15f) {
       const float observed = adaptive_pid_clamp(
           state.lastOutput / state.filteredRate, 0.05f, 20.0f);
       const float learnAlpha = adaptive_pid_filter_alpha(dtSeconds, 120.0f);
@@ -231,22 +232,24 @@ inline AdaptiveHeaterResult adaptive_heater_step(
   const float actualError = boostTarget - temp;
   boostCutoff = adaptive_pid_clamp(boostCutoff, 0.0f, 100.0f);
   if (actualError <= boostCutoff ||
-      state.predictedTemp >= boostTarget - boostCutoff) state.boostAllowed = false;
+      state.predictedTemp >= boostTarget - 0.5f * boostCutoff) state.boostAllowed = false;
 
   const float error = setpoint - state.predictedTemp;
-  const float desiredRate = adaptive_pid_clamp(error * 0.35f, 0.0f, 3.0f);
+  const float desiredRate = adaptive_pid_clamp(error * 0.80f, 0.0f, 3.0f);
   const float feedForward = adaptive_pid_clamp(
       desiredRate * state.powerForOneDegreePerMinute, 0.0f, 1.0f);
-  const float proportional = 0.10f * error;
+  const float proportional = 0.15f * error;
   float output = adaptive_pid_clamp(
       feedForward + proportional + state.integral, 0.0f, 1.0f);
 
   if (sampleReady) {
     const float dtMinutes = elapsedMs / 60000.0f;
-    const float integralChange = 0.06f * error * dtMinutes;
-    // Добавку для удержания накапливаем только у цели, а не во время разгона.
-    // Уже накопленную добавку разрешено уменьшать и на подходе.
-    if ((error < 0.0f || fabsf(setpoint - temp) <= 0.5f) &&
+    const float integralChange = 0.08f * error * dtMinutes;
+    // Добавку для удержания накапливаем у цели или когда нагрев замедлился на теплопотерях,
+    // а не во время быстрого разгона. Уже накопленную добавку можно уменьшать и на подходе.
+    const bool holdZone = fabsf(setpoint - temp) <= 0.5f ||
+        (fabsf(setpoint - temp) <= 1.5f && state.filteredRate < 0.15f);
+    if ((error < 0.0f || holdZone) &&
         ((output > 0.0f && output < 1.0f) ||
         (output <= 0.0f && integralChange > 0.0f) ||
         (output >= 1.0f && integralChange < 0.0f))) {

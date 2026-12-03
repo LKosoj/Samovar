@@ -304,24 +304,42 @@ inline bool program_store_lua_text(
 }
 
 inline bool program_parse_beer_device(char* token, long& devType, long& mixerRpm,
-                                      long& pumpMlHour, long& onTime, long& offTime) {
-  if (program_count_char(token, '^') != 4) return false;
+                                      long& pumpMlHour, long& onTime, long& offTime,
+                                      bool* legacyFormat = nullptr) {
+  const size_t carets = program_count_char(token, '^');
+  if (carets != 4 && carets != 3) return false;
+  if (legacyFormat) *legacyFormat = (carets == 3);
 
   char* saveTok = nullptr;
   char* tokDevType = strtok_r(token, "^", &saveTok);
   char* tokMixerRpm = strtok_r(nullptr, "^", &saveTok);
-  char* tokPumpMlHour = strtok_r(nullptr, "^", &saveTok);
+  char* tokPumpMlHour = carets == 4 ? strtok_r(nullptr, "^", &saveTok) : nullptr;
   char* tokOnTime = strtok_r(nullptr, "^", &saveTok);
   char* tokOffTime = strtok_r(nullptr, "^", &saveTok);
   char* tokExtra = strtok_r(nullptr, "^", &saveTok);
 
-  return tokDevType && tokMixerRpm && tokPumpMlHour && tokOnTime && tokOffTime &&
-         !tokExtra &&
+  const bool ok = tokDevType && tokMixerRpm && (carets == 3 || tokPumpMlHour) &&
+         tokOnTime && tokOffTime && !tokExtra &&
          parse_bounded_long(tokDevType, 0, UINT8_MAX, devType).ok() &&
          parse_bounded_long(tokMixerRpm, INT16_MIN, INT16_MAX, mixerRpm).ok() &&
-         parse_bounded_long(tokPumpMlHour, 0, UINT16_MAX, pumpMlHour).ok() &&
+         (carets == 3 ? (pumpMlHour = 0, true)
+                      : parse_bounded_long(tokPumpMlHour, 0, UINT16_MAX, pumpMlHour).ok()) &&
          parse_bounded_long(tokOnTime, 0, UINT16_MAX, onTime).ok() &&
          parse_bounded_long(tokOffTime, 0, UINT16_MAX, offTime).ok();
+  if (!ok) return false;
+
+  if (carets == 3) {
+    // Старый 4-польный формат (6.x): тип^скорость^работа^пауза.
+    // При выключенном устройстве или без мешалки обнуляем неиспользуемые поля.
+    if (devType == 0) {
+      mixerRpm = 0;
+      onTime = 0;
+      offTime = 0;
+    } else if ((devType & 1) == 0) {
+      mixerRpm = 0;
+    }
+  }
+  return true;
 }
 
 inline bool program_parse_cheese_mixer(char* token, long& devType, long& speed,
@@ -361,7 +379,7 @@ inline bool program_validate_beer_row_semantics(
   const bool validMixerSpeed = (devType & 1) || mixerRpm == 0;
   const bool validPumpSpeed = (devType & 2) ? pumpMlHour >= 0 : pumpMlHour == 0;
   const bool validDeviceSchedule = validDeviceMask && validMixerSpeed &&
-      validPumpSpeed && onTime > 0;
+      validPumpSpeed && (onTime > 0 || offTime == 0);
   const bool mixerScheduleValid = noDevice || validDeviceSchedule;
   if (!mixerScheduleValid) {
     errorMessage = TR(PROG_BEER_DEVICE_MASK, "устройство должно быть 0^0^0^0^0 или маской 1..3 с ненулевым расписанием");
@@ -625,8 +643,9 @@ inline bool program_parse_beer_row(char* line, size_t lineLen, uint8_t, WProgram
   float timeMin = 0.0f;
   long sensor = 0;
   ProgramType parsedType = PROGRAM_TYPE_NONE;
+  const bool legacyNoSensor = tokType && tokTemp && tokTime && tokDevice && !tokSensor && !tokExtra;
   bool ok = parse_program_type(tokType, spec.allowedTypes, parsedType) &&
-            tokTemp && tokTime && tokDevice && tokSensor &&
+            tokTemp && tokTime && tokDevice && (tokSensor || (legacyNoSensor && parsedType != 'L')) &&
             !tokExtra;
   if (ok && parsedType == 'L') {
     long timeout = 0;
@@ -646,17 +665,25 @@ inline bool program_parse_beer_row(char* line, size_t lineLen, uint8_t, WProgram
             parse_bounded_float(tokTemp, PROGRAM_TEMP_MIN, PROGRAM_TEMP_MAX, temp).ok() &&
             parse_bounded_float(tokTime, PROGRAM_TIME_MIN,
                 parsedType == 'F' ? PROGRAM_BEER_F_TIME_MAX : PROGRAM_TIME_MAX, timeMin).ok() &&
-            parse_bounded_long(tokSensor, 0, 4, sensor).ok();
+            (legacyNoSensor ? (sensor = 0, true) : parse_bounded_long(tokSensor, 0, 4, sensor).ok());
 
   long devType = 0;
   long mixerRpm = 0;
   long pumpMlHour = 0;
   long onTime = 0;
   long offTime = 0;
+  bool legacyDevice = false;
   if (ok && !program_parse_beer_device(tokDevice, devType, mixerRpm,
-                                        pumpMlHour, onTime, offTime)) {
+                                        pumpMlHour, onTime, offTime, &legacyDevice)) {
     errorMessage = TR(PROG_BEER_BAD_DEVICE, "неверный шаблон устройства beer");
     ok = false;
+  }
+
+  if (ok && (legacyDevice || legacyNoSensor)) {
+    // В старых программах (6.x) неиспользуемые поля Temp/Time часто заполняли (например, B;98;60;...).
+    if (parsedType == 'B') temp = 0.0f;
+    else if (parsedType == 'M' || parsedType == 'C') timeMin = 0.0f;
+    else if (parsedType == 'W') { temp = 0.0f; timeMin = 0.0f; }
   }
 
   if (ok && !program_validate_beer_row_semantics(
