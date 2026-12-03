@@ -603,24 +603,24 @@ BROWSER_TEST = r'''async page => {
     // \u00a0 - неразрывный пробел: сводка склеивает число с единицей именно им,
     // иначе на телефоне "мин" уезжает на следующую строку.
     const expectedSummary = {
-      headsAs: "8%", headsVolume: "354\u00a0мл", headsTime: "2\u00a0ч\u00a054\u00a0мин",
+      headsAs: "8%", headsVolume: "334\u00a0мл", headsTime: "2\u00a0ч\u00a044\u00a0мин",
       headsDistribution: "По строкам: 100% — распределено полностью",
       bodyAs: "87%", bodyVolume: "3855\u00a0мл", bodyTime: "4\u00a0ч\u00a002\u00a0мин",
       bodyDistribution: "По строкам B+C: 100% — распределено полностью",
       tailsAs: "5%", tailsVolume: "88\u00a0мл", tailsTime: "0\u00a0ч\u00a039\u00a0мин",
       tailsDistribution: "По строкам: 20% — информационно",
-      totalVolume: "4297\u00a0мл", totalTime: "7\u00a0ч\u00a047\u00a0мин", pauseTime: "0\u00a0ч\u00a011\u00a0мин",
+      totalVolume: "4277\u00a0мл", totalTime: "7\u00a0ч\u00a037\u00a0мин", pauseTime: "0\u00a0ч\u00a011\u00a0мин",
       valid: true
     };
     if (JSON.stringify(result.initialSummary) !== JSON.stringify(expectedSummary) ||
         result.headsShort.distribution !== "По строкам: 90% — не хватает 10%" ||
-        result.headsShort.volume !== "319\u00a0мл" || !result.headsShort.invalid ||
+        result.headsShort.volume !== "301\u00a0мл" || !result.headsShort.invalid ||
         !result.headsShort.error.includes("Головы: 90% — не хватает 10%") ||
         result.bothInvalid.bodyDistribution !== "По строкам B+C: 105% — превышение на 5%" ||
         !result.bothInvalid.error.includes("Головы: 90% — не хватает 10%") ||
         !result.bothInvalid.error.includes("Тело B+C: 105% — превышение на 5%") ||
         !result.restored || result.immediateHeadsUpdate.percent !== "9%" ||
-        result.immediateHeadsUpdate.volume !== "400\u00a0мл" ||
+        result.immediateHeadsUpdate.volume !== "374\u00a0мл" ||
         !result.allowlist || !result.invalidBlocked || result.bad400 || result.bad503 ||
         !result.rateBlocked.every(Boolean) || !result.rateCeilingSent ||
         !result.descrBlocked || !result.descrErrorText.includes("250") || !result.descrWithinLimitSent ||

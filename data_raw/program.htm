@@ -1105,8 +1105,8 @@ function prep_calc(){
     var vltp = document.getElementById('vltp').value / 100; //H3
     var tas = vless * vlssp; //С3
     var pas = tas / vlp; //С5
-    var thv = tas * vlhp //F3
-    phv = thv / vlp; //F5
+    var thv = tas * vlhp; //F3
+    phv = thv; //F5: heads volume depends on AS only, not target ABV (vlp)
     var ttv = tas * vltp; //I3
     ptv = ttv / vlp * 2; //I5
     var tht = ttv + thv; //K3

@@ -272,9 +272,20 @@ BROWSER_TEST = r'''async page => {
     //   round(25/100 * pbas * 1000) = round(963.71...) = 964 мл,
     //   сумма 4*964 = 3856, |3856-3855| = 1 - СТРОГО БОЛЬШЕ старого
     //   однострочного допуска 0.5, но укладывается в 0.5*4 = 2.0 -> должно
-    //   пройти. Первая строка программы - H на 100% (round(phv*1000) = 354,
+    //   пройти. Первая строка программы - H на 100% (round(phv*1000) = 333,
     //   абсолютные 135 В) нужна только чтобы не отвлекать программу отдельной
     //   ошибкой по головам/Б7.4 - сама проверка ниже смотрит на тело.
+    // Также проверяем, что объём голов (phv) не зависит от целевой крепости тела (vlp).
+    document.getElementById("vlp").value = "94";
+    prep_calc();
+    const headsAt94 = Math.round(phv * 1000);
+    document.getElementById("vlp").value = "80";
+    prep_calc();
+    const headsAt80 = Math.round(phv * 1000);
+    document.getElementById("vlp").value = "94";
+    if (headsAt94 !== 333 || headsAt80 !== 333) {
+      throw new Error("heads volume must depend only on AS, not target ABV: 94%=" + headsAt94 + ", 80%=" + headsAt80);
+    }
     pwr_unit = "V";
     loadedProgramPowerUnit = "V";
     columnRecommendationsApplied = false;
