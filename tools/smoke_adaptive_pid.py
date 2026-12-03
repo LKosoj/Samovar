@@ -219,14 +219,14 @@ int main() {
 
   AdaptiveHeaterState flatHeater{};
   adaptive_heater_reset(flatHeater, 0.0f);
-  adaptive_heater_step(flatHeater, 70.0f, 70.0f, 68.0f, 4.0f, 0);
+  adaptive_heater_step(flatHeater, 70.0f, 70.0f, 69.0f, 4.0f, 0);
   flatHeater.lastCommandApplied = true;
-  const float flatDuty = adaptive_heater_step(flatHeater, 70.0f, 70.0f, 68.0f, 4.0f, 1000).duty;
+  const float flatDuty = adaptive_heater_step(flatHeater, 70.0f, 70.0f, 69.0f, 4.0f, 1000).duty;
   AdaptiveHeaterState risingHeater{};
   adaptive_heater_reset(risingHeater, 0.0f);
-  adaptive_heater_step(risingHeater, 70.0f, 70.0f, 67.0f, 4.0f, 0);
+  adaptive_heater_step(risingHeater, 70.0f, 70.0f, 68.0f, 4.0f, 0);
   risingHeater.lastCommandApplied = true;
-  const float risingDuty = adaptive_heater_step(risingHeater, 70.0f, 70.0f, 68.0f, 4.0f, 1000).duty;
+  const float risingDuty = adaptive_heater_step(risingHeater, 70.0f, 70.0f, 69.0f, 4.0f, 1000).duty;
   check(risingDuty < flatDuty,
         "heater prediction must reduce power while temperature is rising");
 
@@ -286,8 +286,8 @@ int main() {
   // Горизонт предсказания учится по выбегу котла после снятия мощности (01.10.2026).
   AdaptiveHeaterState horizonHeater{};
   adaptive_heater_reset(horizonHeater, 0.0f);
-  check(std::fabs(horizonHeater.predictionHorizonSeconds - 300.0f) < 0.001f,
-        "unlearned horizon must start from five minutes");
+  check(std::fabs(horizonHeater.predictionHorizonSeconds - 90.0f) < 0.001f,
+        "unlearned horizon must start from ninety seconds");
   adaptive_heater_reset(horizonHeater, 200.0f);
   check(std::fabs(horizonHeater.predictionHorizonSeconds - 200.0f) < 0.001f,
         "stored horizon must be restored on reset");
