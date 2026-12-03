@@ -9,7 +9,7 @@ from smoke_helpers import extract_function_body
 
 ROOT = Path(__file__).resolve().parents[1]
 V27_JSON_MAX = 1017
-EXPECTED_LUA_STATUS_ESCAPED_MAX = 328
+EXPECTED_LUA_STATUS_ESCAPED_MAX = 324
 
 
 def read(name: str) -> str:
@@ -170,6 +170,13 @@ int main() {{
   for (uint8_t index = 0; index < s.ui.controlCount; index++)
     s.ui.controls[index] = {{6, true, -99999.0f, true, -99999.0f, 11, 7}};
   Print out; write_blynk_mode_json(out, s); const size_t emptyLength = out.bytes.size();
+  s.rebootAllowed = true;
+  Print ready; write_blynk_mode_json(ready, s);
+  s.rebootAllowed = false;
+  if (out.bytes.find(R"("ra":false,)") == std::string::npos ||
+      ready.bytes.find(R"("ra":true,)") == std::string::npos) {{
+    std::cerr << "reboot permission must be a JSON boolean"; return 1;
+  }}
   const size_t cap = {V27_JSON_MAX} - emptyLength - 8U;  // ,"ls":""
   if (emptyLength >= {V27_JSON_MAX} || cap != {EXPECTED_LUA_STATUS_ESCAPED_MAX}) {{
     std::cerr << "empty=" << emptyLength << " cap=" << cap << "\\n"; return 1;
@@ -181,7 +188,6 @@ int main() {{
     atLimit.push_back(static_cast<char>(0xD0));
     atLimit.push_back(static_cast<char>(0x96));
   }}
-  atLimit.append(4, 'x');
   const std::string overLimit = atLimit + "x";
   const char escapedSample[] = {{'<', '"', '\\n', static_cast<char>(0xD0), static_cast<char>(0x96)}};
   if (json_escaped_length(atLimit.c_str(), atLimit.size()) != {EXPECTED_LUA_STATUS_ESCAPED_MAX} ||

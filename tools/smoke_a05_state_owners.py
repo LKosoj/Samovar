@@ -162,6 +162,10 @@ static void writeUiStateJson(Print& out, bool& first, const UiStateDescriptor& v
 {ui_writer}
 }}
 
+static float reported_withdrawal_rate() {{
+{extract_function_body(source, "static float reported_withdrawal_rate()")}
+}}
+
 static RuntimeAjaxSnapshotResult captureAjaxTelemetrySnapshot(
     uint32_t messageCursor, AjaxTelemetrySnapshot& snapshot) {{
 {capture}
@@ -388,6 +392,7 @@ bool rectManualPauseActive = false;
 bool heater_state = true;
 volatile uint8_t WthdrwlProgress = 55;
 volatile int16_t startval = 1;
+uint8_t capacity_num = 4;
 volatile uint8_t ProgramNum = 2;
 uint8_t ProgramLen = 3;
 bool bk_work_power_pending = false;
@@ -484,7 +489,7 @@ uint8_t distProcessPredictionReason = 4;
 
 static uint32_t fakeMillis = 3723000;
 static uint32_t fakeHeap = 123456;
-static int32_t fakeRssi = -45;
+static int32_t wifiRssi = -45;
 static int volumeValue = 42;
 static int32_t targetSteps = 1000;
 static int32_t currentSteps = 250;
@@ -518,13 +523,6 @@ struct ESPFixture {
     return fakeHeap;
   }
 } ESP;
-
-struct WiFiFixture {
-  int32_t RSSI() {
-    sourceGetterCalls++;
-    return fakeRssi;
-  }
-} WiFi;
 
 uint32_t millis() {
   sourceGetterCalls++;
@@ -719,7 +717,7 @@ static void mutateSources() {
   stepperSpeed = 3.0f;
   i2c_stepper_cache.pump_present = false;
   fakeHeap = 1;
-  fakeRssi = -1;
+  wifiRssi = -1;
   used_byte = 99999;
   Samovar_Mode = SAMOVAR_SUVID_MODE;
   SamovarStatusInt = 0;
@@ -953,6 +951,24 @@ int main() {
       distSteam.end.kind != UI_END_ALCOHOL || distSteam.end.source != UI_END_SOURCE_STEAM ||
       distTank.end.kind != UI_END_ALCOHOL || distTank.end.source != UI_END_SOURCE_TANK) return 34;
 
+  Samovar_Mode = SAMOVAR_RECTIFICATION_MODE;
+  PauseOn = false;
+  for (float rate : {0.5f, 1.75f}) {
+    ActualVolumePerHour = rate;
+    for (volatile bool* pause : {&program_Pause, &program_Wait, &PauseOn}) {
+      *pause = true;
+      AjaxTelemetrySnapshot reading{};
+      if (captureAjaxTelemetrySnapshot(0, reading) != RUNTIME_AJAX_SNAPSHOT_OK ||
+          reading.actualVolumePerHour != 0) {
+        std::cerr << "paused withdrawal must report zero flow"; return 50;
+      }
+      *pause = false;
+      if (captureAjaxTelemetrySnapshot(0, reading) != RUNTIME_AJAX_SNAPSHOT_OK ||
+          reading.actualVolumePerHour != rate) {
+        std::cerr << "resumed withdrawal must report its current rate"; return 51;
+      }
+    }
+  }
   std::cout << before << '\n';
   return 0;
 }
@@ -973,10 +989,10 @@ EXPECTED_DEFAULT = (
     '"useautospeed":1,"useDetector":1,"version":"6.27",'
     '"sessionId":1001,'
     '"boot_degraded":0,"boot_degraded_reason":"","VolumeAll":42,'
-    '"ActualVolumePerHour":1.234,"PowerOn":1,"PauseOn":0,"BeerManualPause":0,'
+    '"ActualVolumePerHour":0.000,"PowerOn":1,"PauseOn":0,"BeerManualPause":0,'
     '"BeerBrewOrder":"allinone",'
     '"WthdrwlProgress":55,"TargetStepps":1000,"CurrrentStepps":250,'
-    '"WthdrwlStatus":1,"SamovarStatusInt":10,"ProgramNum":3,"ProgramIndex":2,'
+    '"WthdrwlStatus":1,"SamovarStatusInt":10,"ProgramNum":3,"ProgramIndex":2,"currentCapacity":4,'
     '"CurrrentSpeed":13.00,"UseBBuzzer":1,"StepperStepMl":800,'
     '"BodyTemp_Steam":77.000,"BodyTemp_Pipe":76.000,"mixer":1,'
     '"bk_water_auto":1,"bk_steam_setpoint":78.4,'
@@ -1027,7 +1043,7 @@ def compile_matrix(section: str, name: str, defines: list[str]) -> str:
         subprocess.run(command, check=True, cwd=ROOT)
         result = subprocess.run(
             [str(binary_path)], check=True, cwd=ROOT, text=True,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            stdout=subprocess.PIPE,
         )
         return result.stdout.rstrip("\n")
 

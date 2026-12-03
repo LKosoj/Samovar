@@ -107,7 +107,7 @@ if samovar:
                 "bme_pressure",
                 "pressure_value",
                 "current_power_p",
-                "ActualVolumePerHour",
+                "reported_withdrawal_rate()",
             ],
             errors,
         )
@@ -197,6 +197,9 @@ static void runtime_state_unlock(bool locked) {{
   runtimeLockBalance--;
 }}
 
+constexpr int SAMOVAR_RECTIFICATION_MODE = 0;
+bool PauseOn, program_Pause, program_Wait;
+float reported_withdrawal_rate() {{ {extract_function_body(samovar, "static float reported_withdrawal_rate()")} }}
 String build_mqtt_log_line() {{ {payload_body} }}
 bool mqtt_publish_due(uint32_t now, bool idle, uint32_t lastAttemptAt, uint32_t lastBlynkAt) {{ {schedule_body} }}
 
