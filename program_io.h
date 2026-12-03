@@ -318,10 +318,17 @@ inline bool program_parse_beer_device(char* token, long& devType, long& mixerRpm
   char* tokOffTime = strtok_r(nullptr, "^", &saveTok);
   char* tokExtra = strtok_r(nullptr, "^", &saveTok);
 
+  float legacySpeed = 0.0f;
+  const bool speedOk = carets == 3
+      ? (parse_bounded_float(tokMixerRpm, static_cast<float>(INT16_MIN),
+                             static_cast<float>(INT16_MAX), legacySpeed).ok() &&
+         (mixerRpm = static_cast<long>(lroundf(legacySpeed)), true))
+      : parse_bounded_long(tokMixerRpm, INT16_MIN, INT16_MAX, mixerRpm).ok();
+
   const bool ok = tokDevType && tokMixerRpm && (carets == 3 || tokPumpMlHour) &&
          tokOnTime && tokOffTime && !tokExtra &&
          parse_bounded_long(tokDevType, 0, UINT8_MAX, devType).ok() &&
-         parse_bounded_long(tokMixerRpm, INT16_MIN, INT16_MAX, mixerRpm).ok() &&
+         speedOk &&
          (carets == 3 ? (pumpMlHour = 0, true)
                       : parse_bounded_long(tokPumpMlHour, 0, UINT16_MAX, pumpMlHour).ok()) &&
          parse_bounded_long(tokOnTime, 0, UINT16_MAX, onTime).ok() &&

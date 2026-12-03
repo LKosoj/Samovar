@@ -99,10 +99,10 @@ int main() {
   check(parse_row("P;65;10;3^0^0^30^10;0", row) &&
         row.capacity_num == 3 && row.Speed == 0.0f && row.Param == 0.0f,
         "реле 2 мешалки и реле 1 насоса не сохранились вместе");
-  check(parse_row("P;65;10;1^-20^30^60;0", row) &&
+  check(parse_row("P;65;10;1^-20.00^30^60;0", row) &&
         row.capacity_num == 1 && row.Speed == -20.0f && row.Param == 0.0f &&
         row.Volume == 30 && row.Power == 60,
-        "старый четырёхчастный формат устройства (6.x) должен приниматься");
+        "старый четырёхчастный формат устройства (6.x) с дробной скоростью должен приниматься");
   check(parse_row("B;98;60;0^20^1^1;0", row) &&
         row.WType == 'B' && row.Temp == 0.0f && row.Time == 60.0f &&
         row.capacity_num == 0 && row.Speed == 0.0f && row.Volume == 0 && row.Power == 0,
