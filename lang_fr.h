@@ -334,7 +334,6 @@
 // alarm.h
 #define LANG_ALARM_SENSORS_UNASSIGNED "Capteurs non assignés. Ouvrez les paramètres et assignez les capteurs de vapeur, d’eau et du bouilleur."
 #define LANG_ALARM_EMERGENCY_STOP "Arrêt d’urgence !"
-#define LANG_ALARM_COOLING_HOLD_3MIN "Le refroidissement tournera encore 3 minutes puis se fermera."
 #define LANG_ALARM_EMERGENCY_STOP_TAIL "Arrêt d’urgence"
 #define LANG_ALARM_EMERGENCY_STOP_SP "Arrêt d’urgence ! "
 #define LANG_ALARM_NO_SENSOR_DATA ": pas de données du capteur "

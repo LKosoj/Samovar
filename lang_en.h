@@ -334,7 +334,6 @@
 // alarm.h
 #define LANG_ALARM_SENSORS_UNASSIGNED "Sensors not assigned. Open settings and assign the vapor, water and boiler sensors."
 #define LANG_ALARM_EMERGENCY_STOP "Emergency shutdown!"
-#define LANG_ALARM_COOLING_HOLD_3MIN "Cooling will run for 3 more minutes, then close."
 #define LANG_ALARM_EMERGENCY_STOP_TAIL "Emergency shutdown"
 #define LANG_ALARM_EMERGENCY_STOP_SP "Emergency shutdown! "
 #define LANG_ALARM_NO_SENSOR_DATA ": no sensor data: "

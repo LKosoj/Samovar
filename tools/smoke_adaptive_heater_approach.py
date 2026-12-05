@@ -49,16 +49,30 @@ void check_power_error() {}
 void persist_heater_horizon(float horizon) { SamSetup.HeaterHorizon=horizon; }
 // Модель регулятора принимает напряжение, а не долю мощности: ниже 40 В он спит.
 ActuatorCommandResult set_current_power(float voltage,uint64_t* generation=nullptr) {
-  *generation=++nextGeneration;
+  if (generation) *generation=++nextGeneration;
   powerMode=voltage<40 ? POWER_SLEEP_MODE : POWER_WORK_MODE;
   mainDuty=powerMode==POWER_WORK_MODE ? voltage*voltage/(230*230) : 0;
   return commandStatus;
 }
 void set_power_mode(int mode) { powerMode=mode; if(mode==POWER_SLEEP_MODE) mainDuty=0; }
 @STOP@
+float beer_heating_limit() {
+@LIMIT@
+}
 @REGULATOR@
 void drive(float setpoint,float temp,float boostTarget) {
 @DRIVE@
+}
+const float HEAT_DELTA=1;
+const int portTICK_PERIOD_MS=1, AUTOMATIC=1;
+void vTaskDelay(int) {}
+bool tuning=false;
+double Input=0, Output=100, Setpoint=0;
+struct { void SetMode(int) {} void Compute() {} } heaterPID;
+struct Tune { bool Runtime() { return false; } } *aTune=nullptr;
+void FinishAutoTune() {}
+void driveClassic(float setpoint,float temp,float boostTarget) {
+@CLASSIC@
 }
 void check(bool ok,const char* text) {
   if(!ok) { std::fprintf(stderr,"FAIL: %s\n",text); std::exit(1); }
@@ -92,7 +106,24 @@ void check_command_observation() {
   }
   commandStatus=ACTUATOR_COMMAND_APPLIED;
 }
+void check_boost_cutoff(void (*heat)(float,float,float)) {
+  for(float limit : {100.f,160.f,250.f}) {
+    reset(90);
+    SamSetup.StbVoltage=limit;
+    heat(65,55,65);
+    check(physicalBoost && mainDuty==1,"boost must allow the heating setting");
+    clockMs+=1000;
+    heat(65,61,65);
+    check(!physicalBoost,"boost must switch off at the cutoff");
+    const float expected=std::min(limit,230.f);
+    check(std::fabs(mainDuty-expected*expected/(230*230))<0.0001f,
+          "main heater must use the holding limit on the cutoff tick");
+  }
+  SamSetup.StbVoltage=230;
+}
 int main() {
+  check_boost_cutoff(drive);
+  check_boost_cutoff(driveClassic);
   check_command_observation();
   for(float target:{50.f,70.f}) {
     reset(300);
@@ -178,8 +209,10 @@ def harness(beer: str) -> str:
     drive = body[body.index("const uint32_t nowMs = millis();"):body.index("#else\n  (void)boostTarget;")]
     functions = {
         "@STOP@": "void setHeaterPosition(bool state) {" + extract_function_body(beer, "void setHeaterPosition(bool state)") + "}",
-        "@REGULATOR@": "ActuatorCommandResult set_heater_regulator(double dutyCycle,float maximumTarget,uint64_t* generation) {" + extract_function_body(beer, "inline ActuatorCommandResult set_heater_regulator(") + "}",
+        "@REGULATOR@": "ActuatorCommandResult set_heater_regulator(double dutyCycle,float maximumTarget=SamSetup.StbVoltage,uint64_t* generation=nullptr) {" + extract_function_body(beer, "inline ActuatorCommandResult set_heater_regulator(") + "}",
+        "@LIMIT@": extract_function_body(beer, "inline float beer_heating_limit()"),
         "@DRIVE@": drive,
+        "@CLASSIC@": body[body.index("(void)boostTarget;"):body.rindex("#endif")],
     }
     result = HARNESS
     for token, value in functions.items():
@@ -204,6 +237,8 @@ def main():
         raise SystemExit(result.stderr)
     print(result.stdout, end="")
     mutations = (
+        (beer.replace("adaptiveResult.duty, beer_heating_limit()", "adaptiveResult.duty, SamSetup.BVolt", 1), header, "main heater must use the holding limit on the cutoff tick"),
+        (beer.replace("set_current_power(beer_heating_limit())", "set_current_power(SamSetup.BVolt)", 1), header, "main heater must use the holding limit on the cutoff tick"),
         (beer, header.replace("HORIZON_DEFAULT_S = 90.0f", "HORIZON_DEFAULT_S = 300.0f", 1), "thermal approach on normal kettles must not crawl slowly to pause"),
         (beer, header.replace("desiredRate = adaptive_pid_clamp(error * 0.80f", "desiredRate = adaptive_pid_clamp(error * 0.25f", 1), "thermal approach on normal kettles must not crawl slowly to pause"),
         (beer, header.replace(" ||\n      state.predictedTemp >= boostTarget - 0.5f * boostCutoff", "", 1), "predicted temp must cut boost before actual error reaches cutoff"),
@@ -214,7 +249,7 @@ def main():
         assert changed_beer != beer or changed_header != header, "mutation target missing"
         result = run(changed_beer, changed_header)
         assert result.returncode and "FAIL: " + expected in result.stderr, result.stderr
-    print("Thermal approach and 4 mutation checks passed")
+    print(f"Thermal approach and {len(mutations)} mutation checks passed")
 
 
 if __name__ == "__main__":

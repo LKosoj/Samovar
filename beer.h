@@ -1375,6 +1375,12 @@ ActuatorCommandResult set_mixer_state(bool state, bool dir) {
   return ACTUATOR_COMMAND_APPLIED;
 }
 
+#ifdef SAMOVAR_USE_POWER
+inline float beer_heating_limit() {
+  return acceleration_heater ? SamSetup.BVolt : fminf(SamSetup.BVolt, SamSetup.StbVoltage);
+}
+#endif
+
 /**
  * @brief Управляет состоянием нагревателя по ПИД-регулятору и логике разгона.
  * @param setpoint Целевая температура
@@ -1428,7 +1434,7 @@ void set_heater_state(float setpoint, float temp, float boostTarget) {
     acceleration_heater = false;
   }
   uint64_t generation = 0;
-  set_heater_regulator(adaptiveResult.duty, SamSetup.BVolt, &generation);
+  set_heater_regulator(adaptiveResult.duty, beer_heating_limit(), &generation);
   adaptiveHeaterPowerGeneration = generation;
 #else
   if (adaptiveResult.boost) {
@@ -1463,7 +1469,7 @@ void set_heater_state(float setpoint, float temp, float boostTarget) {
     set_heater_state_flag(true);
 #ifdef SAMOVAR_USE_POWER
     vTaskDelay(5 / portTICK_PERIOD_MS);
-    set_current_power(SamSetup.BVolt);
+    set_current_power(beer_heating_limit());
 #else
     set_current_power_mode_value(POWER_WORK_MODE);
     heater_enable_outputs(SAFETY_HEATER_OUTPUT_MAIN | SAFETY_HEATER_OUTPUT_BOOST);

@@ -37,7 +37,7 @@ The safety system combines several elements that we have already discussed:
     *   Audible: the buzzer (if it is enabled in the settings).
     *   Visual/text: messages in the web interface.
     *   Remote: via Blynk ([Chapter 8: Network and External Communication](08_network___external_communication_.md)) — a message on virtual pin V26 and a push notification to the mobile app. Alarms arrive with the header "Тревога!" ("Alarm!"), warnings with the header "Предупреждение!" ("Warning!").
-4.  **Protective actions:** These are automatic steps to reduce the danger. The most common and important one is switching off the main heating element. Other actions include stopping the pumps and the mixer, closing the water valve (in rectification, distillation, BK and NBK the cooling keeps running for 3 more minutes if water is flowing) and resetting the process state ([Chapter 3: System State and Mode Management](03_system_state___mode_management_.md)).
+4.  **Protective actions:** These are automatic steps to reduce the danger. The most common and important one is switching off the main heating element. Other actions include stopping the pumps and the mixer, closing the water valve in all modes and resetting the process state ([Chapter 3: System State and Mode Management](03_system_state___mode_management_.md)).
 
 The safety checks run regardless of which process program ([Chapter 2: Process Program Execution](02_process_program_execution_.md)) is running: they are called by a background task, not by the program steps. The set of checks is chosen by the current operating mode ([Chapter 3: System State and Mode Management](03_system_state___mode_management_.md)).
 
@@ -95,7 +95,7 @@ First, let's see where the alarm limits are defined (in `Samovar_ini.h`):
 
 These `#define` lines set the most important safety thresholds. The safety check code compares the actual sensor readings with these values.
 
-All emergency stops go through a single function — `request_emergency_stop(reason)` from `alarm.h`. It immediately drops the heater relays and latches the alarm, sets `alarm_event = true` and turns on the buzzer. The rest is done by `perform_emergency_stop()`, which is called by the main `loop()`: it sends the message with the reason (`ALARM_MSG`), switches the power off (`set_power(false)`), closes the water or keeps the cooling running for 3 more minutes, stops the pumps and the mixer and resets the process state.
+All emergency stops go through a single function — `request_emergency_stop(reason)` from `alarm.h`. It immediately drops the heater relays and latches the alarm, sets `alarm_event = true` and turns on the buzzer. The rest is done by `perform_emergency_stop()`, which is called by the main `loop()`: it sends the message with the reason (`ALARM_MSG`), switches the power off (`set_power(false)`), shuts off the cooling water without a delay, stops the pumps and the mixer and resets the process state.
 
 Now let's look at a simplified version of the `check_alarm()` function from `alarm.h` (rectification mode):
 

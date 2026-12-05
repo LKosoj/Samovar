@@ -2390,6 +2390,14 @@ void triggerSysTicker(void *parameter) {
       //проверка параметров работы колонны на критичность и аварийное выключение нагрева, в случае необходимости
       //перенесено сразу после чтения датчиков - раньше вызывалось последним в такте, после кэша I2C и записи лога
       mode_dispatch_alarm();
+      // loop() мог остановить охлаждение между проверкой температуры и записью на выход.
+      if (alarm_event && (valve_status
+#ifdef USE_WATER_PUMP
+          || water_pump_speed != 0
+#elif defined(USE_WATER_VALVE)
+          || digitalRead(WATER_PUMP_PIN) == USE_WATER_VALVE
+#endif
+          )) stop_emergency_cooling();
 
       vTaskDelay(5 / portTICK_PERIOD_MS);
 

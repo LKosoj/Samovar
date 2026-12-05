@@ -59,6 +59,8 @@ static void CopyDSAddress(const uint8_t* from, uint8_t* to) {
   for (uint8_t i = 0; i < 8; i++) to[i] = from[i];
 }
 static bool valve_status = false;
+static bool emergency = false;
+bool heater_safety_latched() { return emergency; }
 '''
     ini = (ROOT / "Samovar_ini.h").read_text()
     for name in ("MAX_ACP_TEMP", "OPEN_VALVE_TANK_TEMP"):
@@ -112,6 +114,12 @@ int main() {
   check(ACPSensor.avgTemp == 85.0f, "real 85C at startup must remain readable");
   check(mode_should_open_cooling(false, true, true),
         "hot ACP must still open water with heater off");
+  emergency = true;
+  for (float temp : {85.0f, 90.0f}) {
+    ACPSensor.avgTemp = TankSensor.avgTemp = temp;
+    check(!mode_should_open_cooling(false, true, true),
+          "hot column must not reopen cooling after an emergency stop");
+  }
   if (failures) return 1;
   std::cout << "PASS: cold-start conversion and cooling across column modes\n";
 }
