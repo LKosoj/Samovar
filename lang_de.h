@@ -334,7 +334,6 @@
 // alarm.h
 #define LANG_ALARM_SENSORS_UNASSIGNED "Sensoren nicht zugewiesen. Einstellungen öffnen und Dampf-, Wasser- und Kesselsensor zuweisen."
 #define LANG_ALARM_EMERGENCY_STOP "Notabschaltung!"
-#define LANG_ALARM_COOLING_HOLD_3MIN "Die Kühlung läuft noch 3 Minuten und schließt dann."
 #define LANG_ALARM_EMERGENCY_STOP_TAIL "Notabschaltung"
 #define LANG_ALARM_EMERGENCY_STOP_SP "Notabschaltung! "
 #define LANG_ALARM_NO_SENSOR_DATA ": keine Sensordaten "

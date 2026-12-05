@@ -93,7 +93,7 @@ if mode_common:
         (
             "inline bool mode_should_open_cooling",
             [
-                "if (valve_status) return false;",
+                "if (valve_status || heater_safety_latched()) return false;",
                 "if (requirePower && !PowerOn) return false;",
                 "includeAcp && sensor_temp_at_least(ACPSensor, MAX_ACP_TEMP - 5)",
                 "includeTank && PowerOn && TankSensor.avgTemp >= OPEN_VALVE_TANK_TEMP",

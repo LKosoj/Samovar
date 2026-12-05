@@ -334,7 +334,6 @@
 // alarm.h
 #define LANG_ALARM_SENSORS_UNASSIGNED "Sensores sin asignar. Abra ajustes y asigne los sensores de vapor, agua y calderín."
 #define LANG_ALARM_EMERGENCY_STOP "¡Apagado de emergencia!"
-#define LANG_ALARM_COOLING_HOLD_3MIN "La refrigeración seguirá 3 minutos más y se cerrará."
 #define LANG_ALARM_EMERGENCY_STOP_TAIL "Apagado de emergencia"
 #define LANG_ALARM_EMERGENCY_STOP_SP "¡Apagado de emergencia! "
 #define LANG_ALARM_NO_SENSOR_DATA ": sin datos del sensor "

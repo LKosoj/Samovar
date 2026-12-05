@@ -137,6 +137,15 @@ inline void retry_i2c_pump_stop_if_unconfirmed() {
   if (i2c_pump_stop_unconfirmed) attempt_i2c_pump_emergency_stop();
 }
 
+inline void stop_emergency_cooling() {
+#ifdef USE_WATER_PUMP
+  set_pump_pwm(0);
+#elif defined(USE_WATER_VALVE)
+  digitalWrite(WATER_PUMP_PIN, !USE_WATER_VALVE);
+#endif
+  open_valve(false, true);
+}
+
 inline void perform_emergency_stop() {
   char reason[EMERGENCY_STOP_REASON_LEN];
   reason[0] = '\0';
@@ -159,23 +168,9 @@ inline void perform_emergency_stop() {
   if (Samovar_Mode == SAMOVAR_NBK_MODE) nbk_emergency_finish();
 
   set_power(false);
-  // [П67] Решение владельца от 23.08.2026: воду охлаждения при аварийном останове
-  // ЗАКРЫВАЕМ - защита от залива помещения при обрыве шланга/отказе клапана.
-  // Уточнено владельцем 19.09.2026: в ректификации, дистилляции, БК и НБК вода и
-  // насос работают ещё 3 минуты (mode_arm_emergency_cooling_hold(), mode_common.h),
-  // иначе горячая колонна остаётся без охлаждения и пар идёт в помещение. Если
-  // воды нет или режим другой - закрываем сразу, как раньше.
-  const bool coolingHeld = mode_arm_emergency_cooling_hold();
-  if (coolingHeld) {
-    SendMsg(TR(ALARM_COOLING_HOLD_3MIN, "Охлаждение проработает ещё 3 минуты и закроется."), WARNING_MSG);
-  } else {
-    open_valve(false, true);
-  }
+  stop_emergency_cooling();
   stopService();
   attempt_i2c_pump_emergency_stop();
-#ifdef USE_WATER_PUMP
-  if (!coolingHeld) set_pump_pwm(0);
-#endif
 
   // Мешалка (beer.h): обе штатные точки её выключения - beer_stage_tick() и
   // check_mixer_state() - начинаются с проверки взведённого аварийного латча

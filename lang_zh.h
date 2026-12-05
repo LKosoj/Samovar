@@ -334,7 +334,6 @@
 // alarm.h
 #define LANG_ALARM_SENSORS_UNASSIGNED "传感器未分配. 请打开设置并绑定蒸汽, 水和釜传感器."
 #define LANG_ALARM_EMERGENCY_STOP "紧急关机!"
-#define LANG_ALARM_COOLING_HOLD_3MIN "冷却将再运行 3 min 后关闭."
 #define LANG_ALARM_EMERGENCY_STOP_TAIL "紧急关机"
 #define LANG_ALARM_EMERGENCY_STOP_SP "紧急关机! "
 #define LANG_ALARM_NO_SENSOR_DATA ": 无传感器数据 "

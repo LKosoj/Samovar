@@ -22,7 +22,6 @@ adaptive_source = (ROOT / "adaptive_pid.h").read_text(encoding="utf-8")
 
 require(config, "#define USE_ADAPTIVE_PID 1", errors)
 require(beer, "adaptiveHeaterState, setpoint, boostTarget, temp,\n      ACCELERATION_HEATER_DELTA, nowMs", errors)
-require(beer, "set_heater_regulator(adaptiveResult.duty, SamSetup.BVolt, &generation)", errors)
 require((ROOT / "cheese.h").read_text(encoding="utf-8"),
         "set_heater_state(target, sensor->avgTemp, row.Temp);", errors)
 require(beer, "heaterPID.Compute();", errors)

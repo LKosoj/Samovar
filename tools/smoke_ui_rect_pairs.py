@@ -177,7 +177,13 @@ int main(){ impurityDetector={7,3,9}; tick('H'); if(!check(impurityDetector.dete
     # Аварийный hook также исполняется целиком: отключение питания обязано
     # произойти до ERROR-close, иначе пара ложно описывает ещё работающий аппарат.
     try:
-        emergency = extract_function_body((ROOT / "alarm.h").read_text(encoding="utf-8"), "inline void perform_emergency_stop()")
+        alarm = (ROOT / "alarm.h").read_text(encoding="utf-8")
+        ticker = extract_function_body((ROOT / "Samovar.ino").read_text(), "void triggerSysTicker(void *parameter)")
+        tick_start = ticker.index("mode_dispatch_alarm();")
+        cooling_tick = ticker[tick_start:ticker.index("vTaskDelay(", tick_start)]
+        valve_tick = extract_function_body((ROOT / "mode_common.h").read_text(), "inline void mode_update_water_valve_by_setpoint()")
+        cooling = extract_function_body(alarm, "inline void stop_emergency_cooling()")
+        emergency = extract_function_body(alarm, "inline void perform_emergency_stop()")
     except ValueError as error:
         print(f"FAIL: emergency extraction: {error}", file=sys.stderr); return 1
     emergency_cpp = I18N_INCLUDE + r'''
@@ -186,27 +192,78 @@ int main(){ impurityDetector={7,3,9}; tick('H'); if(!check(impurityDetector.dete
 struct String { String(const char*) {} };
 #define USE_WATER_PUMP
 enum { ALARM_MSG=0, WARNING_MSG=1, SAMOVAR_NBK_MODE=4, RUNTIME_PAIR_ERROR=4, RELE_CHANNEL2=2 };
-struct Setup { bool rele2; } SamSetup = {false};
+struct Setup { bool rele2; float SetWaterTemp; } SamSetup = {false,40};
+#ifdef USE_WATER_VALVE
+struct { float avgTemp; } WaterSensor = {80};
+#endif
 static int Samovar_Mode=0, order=0, powerOffOrder=0, closeOrder=0; static bool alarm_event=false, mixer_status=true;
 static bool pending_emergency_stop_flag=true, pending_emergency_stop_reason_flag=true; static char pending_emergency_stop_reason[32]="alarm";
 const int EMERGENCY_STOP_REASON_LEN=32; static int emergencyStopMux;
 static void portENTER_CRITICAL(int*) {} static void portEXIT_CRITICAL(int*) {}
 static void SendMsg(String,int) {} static void nbk_emergency_finish() {} static void set_power(bool on){if(!on)powerOffOrder=++order;}
-static bool coolingHoldResult=false, valveClosed=false, pumpStopped=false;
-static bool mode_arm_emergency_cooling_hold(){return coolingHoldResult;}
-static void set_pump_pwm(float duty){if(duty==0)pumpStopped=true;}
-static void open_valve(bool open,bool){if(!open)valveClosed=true;} static void stopService(){} static void attempt_i2c_pump_emergency_stop(){}
-static void digitalWrite(int,bool){} static void reset_process_state(){} static void cancel_pending_emergency_actions(){}
+static bool valve_status=true;
+static int water_pump_speed=1023;
+static bool flowValvePin=false;
+static void set_pump_pwm(float duty){water_pump_speed=duty;}
+static void open_valve(bool open,bool){valve_status=open;} static void stopService(){} static void attempt_i2c_pump_emergency_stop(){}
+const int WATER_PUMP_PIN=15;
+int digitalRead(int){return flowValvePin;}
+static void digitalWrite(int pin,bool level){
+#ifdef USE_WATER_VALVE
+  if(pin==WATER_PUMP_PIN)flowValvePin=level;
+#else
+  (void)pin; (void)level;
+#endif
+}
+static void reset_process_state(){} static void cancel_pending_emergency_actions(){}
 static void runtime_pair_close_mode(int,int,const char*,int){closeOrder=++order;}
+void stop_emergency_cooling() { @COOLING@ }
 void perform_emergency_stop() { @BODY@ }
+bool coolingOff(){
+#ifdef USE_WATER_VALVE
+  return !valve_status && flowValvePin!=USE_WATER_VALVE;
+#else
+  return !valve_status && water_pump_speed==0;
+#endif
+}
+void startCooling(){
+  valve_status=true;
+  water_pump_speed=1023;
+#ifdef USE_WATER_VALVE
+  flowValvePin=USE_WATER_VALVE;
+#endif
+}
+static bool tripDuringCheck=false;
+void mode_dispatch_alarm(){
+  if(tripDuringCheck){
+    perform_emergency_stop();
+    startCooling(); // Уже начатая команда насосу пришла после останова.
+    valve_status=false;
+  }
+}
+bool heater_safety_latched(){return alarm_event;}
+void mode_update_water_valve_by_setpoint(){ @VALVE_TICK@ }
+void tick(){ @TICK@ }
 int main(){perform_emergency_stop(); if(!(alarm_event&&powerOffOrder>0&&closeOrder>powerOffOrder)){std::fprintf(stderr,"FAIL: аварийный off должен предшествовать ERROR close\\n");return 1;}
-if(!(valveClosed&&pumpStopped)){std::fprintf(stderr,"FAIL: без выдержки авария обязана закрыть воду и насос сразу\\n");return 1;}
-valveClosed=false; pumpStopped=false; coolingHoldResult=true; perform_emergency_stop();
-if(valveClosed||pumpStopped){std::fprintf(stderr,"FAIL: при выдержке охлаждения авария не трогает воду и насос\\n");return 1;}
-return 0;}'''.replace("@BODY@", emergency)
+if(!coolingOff()){std::fprintf(stderr,"FAIL: авария должна закрыть клапан и остановить насос\n");return 1;}
+for(int mode=0;mode<=7;++mode){
+  Samovar_Mode=mode; startCooling();
+  perform_emergency_stop();
+  mode_update_water_valve_by_setpoint();
+  if(!coolingOff()){std::fprintf(stderr,"FAIL: авария должна закрыть клапан и остановить насос в режиме %d\n",mode);return 1;}
+}
+alarm_event=false; tripDuringCheck=true;
+tick();
+if(!coolingOff()){std::fprintf(stderr,"FAIL: команда из прерванной проверки снова включила охлаждение\n");return 1;}
+return 0;}'''.replace("@BODY@", emergency).replace("@COOLING@", cooling).replace("@TICK@", cooling_tick).replace("@VALVE_TICK@", valve_tick)
     code, output = compile_run(emergency_cpp)
     if code:
         print("FAIL: emergency hook harness:\n" + output, file=sys.stderr); return 1
+    for polarity in (0, 1):
+        variant = emergency_cpp.replace("#define USE_WATER_PUMP", f"#define USE_WATER_VALVE {polarity}")
+        code, output = compile_run(variant)
+        if code:
+            print("FAIL: emergency valve stop:\n" + output, file=sys.stderr); return 1
     mutant = emergency_cpp.replace("set_power(false);", "set_power(true);", 1)
     code, output = compile_run(mutant, quiet=True)
     expected = "аварийный off должен предшествовать ERROR close"
@@ -214,16 +271,16 @@ return 0;}'''.replace("@BODY@", emergency)
         print("FAIL: emergency-off mutation survived behavioural assert:\n" + output, file=sys.stderr); return 1
     print("emergency off-before-close mutation rejected")
     for old, new, expected in (
-        ("if (coolingHeld) {", "if (coolingHeld && false) {", "при выдержке охлаждения авария не трогает воду и насос"),
-        ("if (!coolingHeld) set_pump_pwm(0);", "set_pump_pwm(0);", "при выдержке охлаждения авария не трогает воду и насос"),
-        ("    open_valve(false, true);\n", "", "без выдержки авария обязана закрыть воду и насос сразу"),
+        ("if (alarm_event && (valve_status", "if (!alarm_event && (valve_status", "команда из прерванной проверки снова включила охлаждение"),
+        ("open_valve(false, true);", "open_valve(true, true);", "авария должна закрыть клапан и остановить насос"),
+        ("set_pump_pwm(0);", "set_pump_pwm(400);", "авария должна закрыть клапан и остановить насос"),
     ):
         if emergency_cpp.count(old) != 1:
             print(f"FAIL: emergency cooling mutation anchor is not unique: {old}", file=sys.stderr); return 1
         code, output = compile_run(emergency_cpp.replace(old, new), quiet=True)
         if code == 0 or expected not in output:
             print(f"FAIL: emergency cooling mutation survived ({old}):\n" + output, file=sys.stderr); return 1
-    print("emergency cooling hold mutations rejected")
+    print("emergency cooling stop mutations rejected")
 
     # PROGRAM_END закрывает активные пары до сброса состояния.
     try:
