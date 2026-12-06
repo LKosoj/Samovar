@@ -1008,8 +1008,8 @@ void beer_stage_tick() {
     // [П12] Ручная пауза обрабатывается единой точкой входа выше по функции.
     // Время строки 'F' (если задано) идёт со входа в строку; Time=0 - держим бесконечно.
     if (begintime == 0 && program[ProgramNum].Time > 0) begintime = millis();
-    //Если температура меньше целевой - греем, иначе охлаждаем.
-    if (temp < program[ProgramNum].Temp - tempDelta) {
+    // Нагрев регулируем до цели, охлаждение включаем выше цели с допуском датчика.
+    if (temp < program[ProgramNum].Temp) {
       if ((valve_status || beer_cooling_pump_demanded()) &&
           beer_set_cooling_outputs(false) != ACTUATOR_COMMAND_APPLIED) return;
       //Поддерживаем целевую температуру
