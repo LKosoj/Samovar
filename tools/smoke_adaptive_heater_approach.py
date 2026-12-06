@@ -32,7 +32,12 @@ bool acceleration_heater=false, heater_state=false, physicalBoost=false;
 int powerMode=POWER_SLEEP_MODE;
 float mainDuty=0;
 ActuatorCommandResult commandStatus=ACTUATOR_COMMAND_APPLIED;
-const float ACCELERATION_HEATER_DELTA=4;
+float ACCELERATION_HEATER_DELTA=4, HEAT_DELTA=1;
+enum { SAMOVAR_BEER_MODE, SAMOVAR_CHEESE_MODE };
+int Samovar_Mode=SAMOVAR_BEER_MODE;
+using ProgramType=char;
+char row='B';
+char current_program_type(){return row;}
 unsigned millis() { return clockMs; }
 template<class T> T constrain(T v,T lo,T hi) { return v<lo?lo:(v>hi?hi:v); }
 void set_heater_state_flag(bool state) { heater_state=state; }
@@ -56,14 +61,16 @@ ActuatorCommandResult set_current_power(float voltage,uint64_t* generation=nullp
 }
 void set_power_mode(int mode) { powerMode=mode; if(mode==POWER_SLEEP_MODE) mainDuty=0; }
 @STOP@
-float beer_heating_limit() {
+bool beer_uses_heat_thresholds() {
+@THRESHOLDS@
+}
+float beer_heating_limit(bool fullHeat=true) {
 @LIMIT@
 }
 @REGULATOR@
 void drive(float setpoint,float temp,float boostTarget) {
 @DRIVE@
 }
-const float HEAT_DELTA=1;
 const int portTICK_PERIOD_MS=1, AUTOMATIC=1;
 void vTaskDelay(int) {}
 bool tuning=false;
@@ -121,7 +128,60 @@ void check_boost_cutoff(void (*heat)(float,float,float)) {
   }
   SamSetup.StbVoltage=230;
 }
-int main() {
+void check_temperature_steps() {
+  HEAT_DELTA=2;
+  ACCELERATION_HEATER_DELTA=1;
+  for (auto heat : {drive, driveClassic}) {
+    for (char type : {'M','P','F'}) {
+      row=type;
+      for (float target : {28.f,65.f}) {
+        reset(90);
+        SamSetup.StbVoltage=target==28 ? 120 : 150;
+        const float maxDuty=SamSetup.StbVoltage*SamSetup.StbVoltage/(230*230);
+        heat(target,target-2.1f,target);
+        check(mainDuty==1 && physicalBoost,"cold row must start both heaters");
+        heat(target,target-2,target);
+        check(std::fabs(mainDuty-maxDuty)<0.0001f && physicalBoost,
+              "at full heat cutoff main must use the holding limit while boost stays on");
+        adaptiveHeaterState.filteredRate=0.6f;
+        Output=40;
+        heat(target,target-1.6f,target);
+        check(mainDuty>0 && mainDuty<maxDuty && physicalBoost,
+              "main may modulate below the limit independently of boost");
+        adaptiveHeaterState.filteredRate=4;
+        Output=0;
+        heat(target,target-1.2f,target);
+        check(mainDuty==0 && physicalBoost==(heat==driveClassic),"fast warming must cut adaptive boost before the measured cutoff");
+        heat(target,target-1,target);
+        check(!physicalBoost,"boost must stop at its measured cutoff");
+        clockMs+=1000;
+        heat(target,target-1,target);
+        adaptiveHeaterState.filteredRate=-0.2f;
+        clockMs+=1000;
+        heat(target,target-1.2f,target);
+        check(physicalBoost,"cooling across boost cutoff must restart boost");
+        heat(target,target-3,target);
+        check(mainDuty==1 && physicalBoost,"cooling across full heat cutoff must restore full power");
+        Output=100;
+      }
+    }
+  }
+  // Датчик остыл и перестал меняться, пока прогноз ещё учитывал прежний быстрый рост.
+  row='F';
+  reset(90);
+  drive(28,27,28);
+  adaptiveHeaterState.filteredRate=3;
+  for (int second=0;second<90;second++) {
+    clockMs+=1000;
+    drive(28,25,28);
+  }
+  check(physicalBoost && mainDuty==1,"steady cold reading must recover after forecast settles");
+  row='B';
+  HEAT_DELTA=1;
+  ACCELERATION_HEATER_DELTA=4;
+  SamSetup.StbVoltage=230;
+}
+int main(int argc, char** argv) {
   check_boost_cutoff(drive);
   check_boost_cutoff(driveClassic);
   check_command_observation();
@@ -145,6 +205,7 @@ int main() {
     auto boostCheck=adaptive_heater_step(adaptiveHeaterState,70,70,60,4,1000);
     check(!boostCheck.boost,"predicted temp must cut boost before actual error reaches cutoff");
   }
+  if (argc > 1) row=argv[1][0];
   float worstPeak[3]={},worstHold[3]={},worstFastExtraMin=0;
   int cases=0;
   for(float tau:{30.f,90.f,180.f,300.f})
@@ -199,6 +260,7 @@ int main() {
   }
   for(int row=0;row<3;row++) std::printf("target=%d (tau<=180s) worst overshoot=%.3f C, hold error=%.3f C\n",50+row*10,worstPeak[row],worstHold[row]);
   std::printf("tau<=90s rows 2-3 worst extra approach time=+%.1f min\n",worstFastExtraMin);
+  check_temperature_steps();
   std::printf("%d thermal approaches passed\n",cases);
 }
 '''
@@ -210,7 +272,8 @@ def harness(beer: str) -> str:
     functions = {
         "@STOP@": "void setHeaterPosition(bool state) {" + extract_function_body(beer, "void setHeaterPosition(bool state)") + "}",
         "@REGULATOR@": "ActuatorCommandResult set_heater_regulator(double dutyCycle,float maximumTarget=SamSetup.StbVoltage,uint64_t* generation=nullptr) {" + extract_function_body(beer, "inline ActuatorCommandResult set_heater_regulator(") + "}",
-        "@LIMIT@": extract_function_body(beer, "inline float beer_heating_limit()"),
+        "@THRESHOLDS@": extract_function_body(beer, "inline bool beer_uses_heat_thresholds()"),
+        "@LIMIT@": extract_function_body(beer, "inline float beer_heating_limit("),
         "@DRIVE@": drive,
         "@CLASSIC@": body[body.index("(void)boostTarget;"):body.rindex("#endif")],
     }
@@ -220,13 +283,13 @@ def harness(beer: str) -> str:
     return result
 
 
-def run(beer: str, header: str) -> subprocess.CompletedProcess:
+def run(beer: str, header: str, thermal_row: str = "B") -> subprocess.CompletedProcess:
     with tempfile.TemporaryDirectory(prefix="samovar-thermal-approach-") as tmp:
         path = Path(tmp)
         (path / "adaptive_pid.h").write_text(header)
         (path / "test.cpp").write_text(harness(beer))
         subprocess.run(["g++", "-std=c++11", "-O2", "-Wall", "-Wextra", "-Werror", str(path / "test.cpp"), "-o", str(path / "test")], check=True)
-        return subprocess.run([str(path / "test")], capture_output=True, text=True)
+        return subprocess.run([str(path / "test"), thermal_row], capture_output=True, text=True)
 
 
 def main():
@@ -237,7 +300,9 @@ def main():
         raise SystemExit(result.stderr)
     print(result.stdout, end="")
     mutations = (
-        (beer.replace("adaptiveResult.duty, beer_heating_limit()", "adaptiveResult.duty, SamSetup.BVolt", 1), header, "main heater must use the holding limit on the cutoff tick"),
+        (beer.replace("adaptiveHeaterState.boostAllowed = true;", "", 1), header, "cooling across boost cutoff must restart boost"),
+        (beer.replace("if (acceleration_heater && beer_uses_heat_thresholds())", "if (false && beer_uses_heat_thresholds())", 1), header, "fast warming must cut adaptive boost before the measured cutoff"),
+        (beer.replace("duty, beer_heating_limit(!useThresholds || fullHeat)", "duty, SamSetup.BVolt", 1), header, "main heater must use the holding limit on the cutoff tick"),
         (beer.replace("set_current_power(beer_heating_limit())", "set_current_power(SamSetup.BVolt)", 1), header, "main heater must use the holding limit on the cutoff tick"),
         (beer, header.replace("HORIZON_DEFAULT_S = 90.0f", "HORIZON_DEFAULT_S = 300.0f", 1), "thermal approach on normal kettles must not crawl slowly to pause"),
         (beer, header.replace("desiredRate = adaptive_pid_clamp(error * 0.80f", "desiredRate = adaptive_pid_clamp(error * 0.25f", 1), "thermal approach on normal kettles must not crawl slowly to pause"),
@@ -250,6 +315,10 @@ def main():
         result = run(changed_beer, changed_header)
         assert result.returncode and "FAIL: " + expected in result.stderr, result.stderr
     print(f"Thermal approach and {len(mutations)} mutation checks passed")
+    pause_result = run(beer, header, "P")
+    if pause_result.returncode:
+        raise SystemExit(pause_result.stderr)
+    print("Temperature-pause model:", pause_result.stdout, sep="\n", end="")
 
 
 if __name__ == "__main__":
