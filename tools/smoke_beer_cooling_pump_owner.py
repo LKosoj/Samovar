@@ -63,8 +63,9 @@ ActuatorCommandResult open_valve(bool state, bool) {
   return valveResult;
 }
 
-void setHeaterPosition(bool) {}
-void set_heater_state(float, float) {}
+static float heatingTarget = 0;
+void setHeaterPosition(bool on) { if (!on) heatingTarget = 0; }
+void set_heater_state(float target, float) { heatingTarget = target; }
 bool beer_pause_fermentation_outputs() { return true; }
 static int abortCalls = 0;
 void beer_abort_config_error(const char*) { abortCalls++; }
@@ -182,6 +183,25 @@ int main() {
   run_f_branch();
   check(!valve_status && !beerCoolingPumpActive && emergencyCalls == 1,
         "F продолжил работу после неподтверждённого запуска насоса");
+
+  for (float target : {28.0f, 35.0f}) {
+    reset_fixture();
+    program[0].Temp = target;
+    tempDelta = 1.0f;
+    heatingTarget = 0;
+    temp = target - 0.8f;
+    run_f_branch();
+    check(heatingTarget == target && !valve_status, "F должен догревать до цели внутри допуска");
+    temp = target;
+    run_f_branch();
+    check(heatingTarget == 0 && !valve_status, "F должен выключить нагрев на цели");
+    temp = target + tempDelta;
+    run_f_branch();
+    check(!valve_status, "F не должен запускать охлаждение на границе допуска");
+    temp += 0.1f;
+    run_f_branch();
+    check(valve_status && beerCoolingPumpActive, "F должен охлаждать выше допуска");
+  }
 
   // Время строки F: 0 - таймер не заводится (бесконечно), >0 - идёт со входа в строку.
   reset_fixture();
