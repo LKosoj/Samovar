@@ -370,6 +370,8 @@ enum ActuatorCommandResult {
 
 struct SetupStub { float StbVoltage; } SamSetup = {100.0f};
 static float capturedTarget = -1.0f;
+bool acceleration_heater=false;
+bool beer_uses_heat_thresholds() { return false; }
 
 template <typename T>
 T constrain(T value, T low, T high) {

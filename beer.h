@@ -1376,8 +1376,13 @@ ActuatorCommandResult set_mixer_state(bool state, bool dir) {
 }
 
 #ifdef SAMOVAR_USE_POWER
-inline float beer_heating_limit() {
-  return acceleration_heater ? SamSetup.BVolt : fminf(SamSetup.BVolt, SamSetup.StbVoltage);
+inline bool beer_uses_heat_thresholds() {
+  const ProgramType row = current_program_type();
+  return Samovar_Mode == SAMOVAR_BEER_MODE && (row == 'M' || row == 'P' || row == 'F');
+}
+
+inline float beer_heating_limit(bool fullHeat = true) {
+  return fullHeat && acceleration_heater ? SamSetup.BVolt : fminf(SamSetup.BVolt, SamSetup.StbVoltage);
 }
 #endif
 
@@ -1412,6 +1417,14 @@ void set_heater_state(float setpoint, float temp, float boostTarget) {
   const uint32_t nowMs = millis();
   if (!isfinite(boostTarget)) boostTarget = setpoint;
 #ifdef SAMOVAR_USE_POWER
+  const bool useThresholds = beer_uses_heat_thresholds();
+  const float deficit = setpoint - temp;
+  // После охлаждения или перерыва в нагреве строки F снова разрешаем разгон.
+  // Окончательное решение по температуре и прогнозу принимает adaptive_heater_step.
+  if (useThresholds && deficit > ACCELERATION_HEATER_DELTA &&
+      (temp <= adaptiveHeaterState.lastTemp || nowMs - adaptiveHeaterState.lastSampleMs > 5000U)) {
+    adaptiveHeaterState.boostAllowed = true;
+  }
   adaptiveHeaterState.lastCommandApplied =
       adaptiveHeaterPowerGeneration != 0
           ? current_power_command_status(adaptiveHeaterPowerGeneration) == ACTUATOR_COMMAND_APPLIED
@@ -1425,6 +1438,7 @@ void set_heater_state(float setpoint, float temp, float boostTarget) {
     persist_heater_horizon(adaptiveHeaterState.predictionHorizonSeconds);
   }
 #ifdef SAMOVAR_USE_POWER
+  const bool fullHeat = deficit > HEAT_DELTA;
   if (adaptiveResult.boost) {
     if (!acceleration_heater) {
       acceleration_heater = heater_enable_outputs(SAFETY_HEATER_OUTPUT_BOOST);
@@ -1434,7 +1448,14 @@ void set_heater_state(float setpoint, float temp, float boostTarget) {
     acceleration_heater = false;
   }
   uint64_t generation = 0;
-  set_heater_regulator(adaptiveResult.duty, beer_heating_limit(), &generation);
+  const bool requestFullPower = useThresholds && fullHeat && acceleration_heater &&
+      setpoint - adaptiveHeaterState.predictedTemp > HEAT_DELTA;
+  const float duty = requestFullPower ? 1.0f : adaptiveResult.duty;
+  set_heater_regulator(duty, beer_heating_limit(!useThresholds || fullHeat), &generation);
+  if (useThresholds) {
+    adaptiveHeaterState.boostActive = acceleration_heater;
+    adaptiveHeaterState.lastOutput = duty;
+  }
   adaptiveHeaterPowerGeneration = generation;
 #else
   if (adaptiveResult.boost) {
@@ -1511,6 +1532,11 @@ inline ActuatorCommandResult set_heater_regulator(
     double dutyCycle, float maximumTarget, uint64_t* generation) {
   dutyCycle = constrain(dutyCycle, 0.0, 1.0);
   if (dutyCycle <= 0.0 || maximumTarget <= 0) {
+    // На M/P/F разгон управляется своим порогом, даже когда основной ТЭН уже выключен.
+    if (acceleration_heater && beer_uses_heat_thresholds()) {
+      set_heater_state_flag(false);
+      return set_current_power(0, generation);
+    }
     if (generation != nullptr) *generation = 0;
     setHeaterPosition(false);
     return ACTUATOR_COMMAND_APPLIED;
