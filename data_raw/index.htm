@@ -22,6 +22,7 @@
     // чтобы перед ПЕРВЫМ стартом отбора предупредить, если колонна ещё не вышла на стабильный
     // режим. null - телеметрия ещё не приходила, тогда не предупреждаем.
     var RectStatusInt = null;
+    var IndexMode = 0;
     // Коды статуса ректификации (Samovar.h): разгон и стабилизация.
     var RECT_STATUS_ACCEL = 50;
     var RECT_STATUS_STABILIZING = 51;
@@ -280,6 +281,7 @@
 
 
           WithdrawalActive = myObj.WthdrwlStatus > 0;
+          document.getElementById('start').disabled = IndexMode === 5 || IndexMode === 6;
           RectStatusInt = Number.isFinite(myObj.SamovarStatusInt) ? myObj.SamovarStatusInt : null;
           if (WithdrawalActive) {
             document.getElementById('start').value = "Далее"
@@ -314,8 +316,11 @@
             pausestr = 'Поставить на паузу';
             pausestyle = SamovarApp.cssVar('--accent');
           }
+          document.getElementById('pause').disabled = !(HeaterPowerOn && (Number(myObj.PauseOn) === 1 || RectStatusInt === 10));
+          if (document.getElementById('pause').disabled) document.getElementById('pause').dataset.idleDisabled = '1';
+          else delete document.getElementById('pause').dataset.idleDisabled;
           document.getElementById('pause').value = pausestr;
-          document.getElementById('pause').style.backgroundColor = pausestyle;
+          document.getElementById('pause').style.backgroundColor = document.getElementById('pause').disabled ? '' : pausestyle;
 
         }
     };
@@ -542,6 +547,7 @@
     };
 
     function applyIndexBootstrap(data) {
+      IndexMode = data.mode;
       SamovarApp.applyModeNavigation(data.mode);
       if (!check_program(data.program)) throw new Error('неверный формат программы.');
       pwr_unit = data.powerUnit;

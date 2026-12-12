@@ -39,6 +39,7 @@ if HEADER_EXPRESSION != '"Date,Steam,Pipe,Water,Tank"':
 
 HARNESS = r'''
 #include <cmath>
+#include <math.h>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>

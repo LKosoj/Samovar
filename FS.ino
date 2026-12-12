@@ -584,6 +584,7 @@ static String format_log_base_fields(const float sensorTemp[], float pressure, u
   }
   for (uint8_t i = 0; i < DS_LOGGED_SENSOR_COUNT; i++) {
     str += ",";
+    if (fileLog && isnan(sensorTemp[i])) continue;  // пустая ячейка — разрыв линии
     String temperature = format_float(sensorTemp[i], fileLog ? 2 : 3);
     if (fileLog && temperature.indexOf('.') >= 0) {
       while (temperature.endsWith("0")) temperature.remove(temperature.length() - 1);
@@ -614,20 +615,19 @@ String append_data() {
   // сессия не запущена, а программа уже набрана.
 
   //Если значения лога совпадают с предыдущим - в файл писать не будем
-  const float sensorTemp[DS_LOGGED_SENSOR_COUNT] = {
-      SteamSensor.avgTemp, PipeSensor.avgTemp, WaterSensor.avgTemp, TankSensor.avgTemp};
-  uint8_t changedField = 0;
-
-  // Побеждает первое изменившееся поле: сперва четыре датчика по порядку
-  // (Steam,Pipe,Water,Tank).
+  float sensorTemp[DS_LOGGED_SENSOR_COUNT];
+  bool changed = false;
   for (uint8_t i = 0; i < DS_LOGGED_SENSOR_COUNT; i++) {
-    if (sensorTemp[i] != sensorList[i]->LogPrevTemp) {
-      changedField = i + 1;
-      break;
+    const DSSensor& sensor = *sensorList[i];
+    sensorTemp[i] = sensor_valid(sensor) ? sensor.avgTemp : NAN;
+    // Повторный пропуск не меняет график. Восстановление при той же температуре меняет.
+    if (sensorTemp[i] != sensor.LogPrevTemp &&
+        !(isnan(sensorTemp[i]) && isnan(sensor.LogPrevTemp))) {
+      changed = true;
     }
   }
 
-  if (changedField > 0) {
+  if (changed) {
     // Первым действием - до захвата лока, до проверки файла, до самой записи - чтобы
     // уборка/предупреждение о месте срабатывали на любой ветке раннего выхода ниже.
     enforce_data_log_free_space_budget();
@@ -660,14 +660,8 @@ String append_data() {
     }
     __sync_add_and_fetch(&log_write_seq, 1);
 
-    switch (changedField) {
-      case 1:
-      case 2:
-      case 3:
-      case 4:
-        sensorList[changedField - 1]->LogPrevTemp = sensorTemp[changedField - 1];
-        break;
-      default: break;
+    for (uint8_t i = 0; i < DS_LOGGED_SENSOR_COUNT; i++) {
+      sensorList[i]->LogPrevTemp = sensorTemp[i];
     }
     log_file_unlock(true);
 

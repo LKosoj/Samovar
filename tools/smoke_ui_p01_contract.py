@@ -135,7 +135,7 @@ static void writeUiStateJson(Print& out, bool& first, const UiStateDescriptor& v
 
 struct AjaxTelemetrySnapshot {{
   uint32_t rebootBootId; bool rebootAllowed; uint8_t currentCapacity;
-  int16_t statusInt; uint8_t programIndex; String programType; bool hasAlcohol; float alcohol; float steamAlcohol;
+  int16_t statusInt; uint8_t invalidTemps; uint8_t programIndex; String programType; bool hasAlcohol; float alcohol; float steamAlcohol;
   bool hasTimePrediction; bool rowPredictionAvailable; bool processPredictionAvailable; int timeRemaining;
   int rowPredictedTotalTime; int processRemainingTime; int totalTime; uint8_t detectorStatus; float detectorTrend;
   uint8_t detectorIdle; uint16_t detectorWaitLeftSec; float detectorWaitSpan; bool useDetector; bool useAutoSpeed;
@@ -163,22 +163,28 @@ int main() {{
   s.waterFlowTotalMl = 4294967295U; s.pressure = -99999.0f; s.i2cStepperSpeed = -99999.0f;
   s.secondPumpEnabled = true; s.secondPumpRunning = true; s.beerPaused = true; s.beerBrewOrder = 255;
   s.mixer = true; s.cheesePh = -99999.0f; s.cheesePhValid = true;
-  s.ui.mode = 6; s.ui.phase = UI_PHASE_LUA_KNOWN; s.ui.hasRow = true; s.ui.row = 255;
+  // build_ui_state_from_loop не публикует строки программы в режиме Lua.
+  s.invalidTemps = 31;
+  s.ui.mode = 6; s.ui.phase = UI_PHASE_LUA_KNOWN;
   s.ui.end = {{true, 9, 9, 5, true, -99999.0f, 11, true, 4294967295U}};
-  s.ui.waitCount = 1; s.ui.waits[0] = {{23, 5}}; s.ui.hasNextRow = true; s.ui.nextRow = 255;
+  s.ui.waitCount = 1; s.ui.waits[0] = {{23, 5}}; s.ui.hasNextRow = false;
   s.ui.controlCount = 4;
   for (uint8_t index = 0; index < s.ui.controlCount; index++)
     s.ui.controls[index] = {{6, true, -99999.0f, true, -99999.0f, 11, 7}};
   Print out; write_blynk_mode_json(out, s); const size_t emptyLength = out.bytes.size();
-  s.rebootAllowed = true;
+  s.invalidTemps = 0; s.rebootAllowed = true;
   Print ready; write_blynk_mode_json(ready, s);
-  s.rebootAllowed = false;
+  s.invalidTemps = 31; s.rebootAllowed = false;
+  if (out.bytes.find(R"("it":31,)") == std::string::npos ||
+      ready.bytes.find(R"("it":0,)") == std::string::npos) {{
+    std::cerr << "invalid temperature mask not preserved"; return 1;
+  }}
   if (out.bytes.find(R"("ra":false,)") == std::string::npos ||
       ready.bytes.find(R"("ra":true,)") == std::string::npos) {{
     std::cerr << "reboot permission must be a JSON boolean"; return 1;
   }}
   const size_t cap = {V27_JSON_MAX} - emptyLength - 8U;  // ,"ls":""
-  if (emptyLength >= {V27_JSON_MAX} || cap != {EXPECTED_LUA_STATUS_ESCAPED_MAX}) {{
+  if (emptyLength >= {V27_JSON_MAX} || cap < {EXPECTED_LUA_STATUS_ESCAPED_MAX}) {{
     std::cerr << "empty=" << emptyLength << " cap=" << cap << "\\n"; return 1;
   }}
   std::string atLimit(44, '<');

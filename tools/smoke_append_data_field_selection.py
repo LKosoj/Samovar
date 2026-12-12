@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Поведенческая проверка append_data() (FS.ino): «первое изменившееся поле».
+"""Поведенческая проверка append_data() (FS.ino): изменения показаний и пропуски.
 
 Файловый лог содержит дату и четыре температуры. Давление и номер программы
-не вызывают запись. Первое изменившееся значение определяет, чей LogPrevTemp
-обновить; остальные температуры тоже присутствуют в записанной строке.
+не вызывают запись. После успешной записи LogPrevTemp должен соответствовать
+всей строке, включая пропуски.
 
 Тело append_data() (FS.ino) вытаскивается через extract_function_body
 дословно и подставляется в host-харнесс (образец -
 tools/smoke_alarm_tank_overheat_escalation.py). Внешние зависимости
 (SPIFFS/File/log_file_lock/format_float/SendMsg/vTaskDelay/...) - заглушки,
-как и в образце; сама логика выбора победившего поля и порядок колонок CSV -
+как и в образце; сама логика выбора момента записи и порядок колонок CSV -
 код, скопированный компилятором из настоящего файла, не переписанный тестом.
 
 Инварианты:
@@ -36,6 +36,7 @@ BASE_FIELDS_SIGNATURE = (
 )
 
 HARNESS_TEMPLATE = r'''
+#include <math.h>
 #include <cstdint>
 #include <cstdio>
 #include <iostream>
@@ -74,7 +75,9 @@ class String {
 struct DSSensor {
   float avgTemp = 0.0f;
   float LogPrevTemp = 0.0f;
+  bool valid = true;
 };
+bool sensor_valid(const DSSensor& sensor) { return sensor.valid; }
 
 static const uint8_t DS_LOGGED_SENSOR_COUNT = 4;
 
@@ -235,10 +238,33 @@ static void test_non_temperature_changes_do_not_write() {
   check(append_data().length() == 0, "second pressure/program changes must not write the local log");
 }
 
+static void test_gaps() {
+  reset_fixture();
+  SteamSensor.avgTemp = 21;
+  PipeSensor.valid = false;
+  auto mixed = split_csv(append_data().value());
+  check(mixed.size() == 5 && mixed[1] == "21" && mixed[2].empty(), "simultaneous reading and gap");
+  PipeSensor.valid = true;
+  mixed = split_csv(append_data().value());
+  check(mixed.size() == 5 && mixed[2] == "20", "lost recovery after simultaneous change of steam and pipe failure");
+  reset_fixture();
+  SteamSensor.valid = false;
+  auto fields = split_csv(append_data().value());
+  check(fields.size() == 5 && fields[1].empty() && fields[2] == "20", "invalid steam must leave a gap");
+  check(!append_data().length(), "unchanged gap wrote another sample");
+  WaterSensor.valid = false;
+  fields = split_csv(append_data().value());
+  check(fields.size() == 5 && fields[1].empty() && fields[3].empty(), "both gaps must survive");
+  SteamSensor.valid = true;
+  fields = split_csv(append_data().value());
+  check(fields.size() == 5 && fields[1] == "20" && fields[3].empty(), "recovery at same value must be logged");
+}
+
 int main() {
   test_pipe_only_change_orders_columns_and_updates_only_pipe();
   test_water_and_pressure_together_water_wins();
   test_non_temperature_changes_do_not_write();
+  test_gaps();
   check(runtimeLockCalls > 0 && runtimeLockCalls == runtimeUnlockCalls && runtimeLockBalance == 0,
         "runtime_state_lock/unlock must be balanced across append_data() calls");
   if (failures != 0) return 1;

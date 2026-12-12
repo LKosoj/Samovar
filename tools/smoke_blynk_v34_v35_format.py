@@ -6,10 +6,10 @@
 без запуска прошивки. Покрывает:
 
 - `format_log_base_fields()` (FS.ino) и `format_v34_tail_fields()` (Samovar.ino) собирают
-  строку из ожидаемых полей в ожидаемом порядке (базовые 7 + хвостовые 18 = 25 полей
+  строку из ожидаемых полей в ожидаемом порядке (базовые 7 + хвостовые 19 = 26 полей
   log/4, см. PIN_SPEC.md); `build_idle_v34_line()` (FS.ino, простой) и
   `tick_publish_log_line()` (Samovar.ino, активный процесс) склеивают их в V34-формат
-  `5,sessionId,statusInt,<25 полей>`.
+  `5,sessionId,statusInt,<25 полей>,invalidTemps`.
 - `session_begin()` формирует sessionId/resume по правилу «доступность резюме, выставленная
   restore_state_snapshot(), И укладывание в SESSION_RESUME_WINDOW_S от факта РЕАЛЬНОГО
   старта процесса» - именно в этой функции, а не в restore_state_snapshot() (там на старте
@@ -27,7 +27,7 @@
 - (T2-review-1.md) Стейджинг-буферы s_pendingV34Line/s_pendingV35Line (Blynk.ino) вмещают
   честный худший случай (посчитан по типам полей и клампу format_float, см. константы
   V34_WORST_CASE_BYTES/V35_WORST_CASE_BYTES ниже), а не оценку "на глаз". blynk_stage_log_line()
-  при переполнении логирует и НЕ отправляет строку (сервер ждёт ровно 25 полей после
+  при переполнении логирует и НЕ отправляет строку (сервер ждёт не менее 25 полей после
   sessionId,statusInt - обрезанный мусор хуже отсутствующей строки). blynk_stage_session_start()
   при переполнении режет по границе UTF-8-символа и логирует факт обрезания - буфер сайзится
   под лимит описания WebServer.ino (250 байт).
@@ -134,6 +134,7 @@ if samovar:
             's += ",0";',
             "program_type_to_string(logProgramType)",
             "String((int)Samovar_Mode)",
+            "String(invalid_temperature_mask())",
         ],
         errors,
     )
@@ -234,7 +235,7 @@ for file_name, source, fn_signature, call_token in START_SITES:
 # + col_height format_float(,2)(10) + col_diameter format_float(,1)(","+8=9)
 # + heat_loss константа "0"(","+1=2) + program_type 0-1 символ(2)
 # + mode (int)Samovar_Mode(","+2=3) = 139.
-V34_WORST_CASE_BYTES = 20 + 72 + 139  # 231
+V34_WORST_CASE_BYTES = 20 + 72 + 139 + 3  # 234 с маской недостоверных температур
 
 # V35: sessionId uint32_t(10) + "," + resume "0"/"1"(1) + "," + chipId uint32_t(10) + ","
 # + SamSetup.TimeZone uint8_t(3) + "," + SAMOVAR_VERSION "7.00"(4) + "," + resetReason,

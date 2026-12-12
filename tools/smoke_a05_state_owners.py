@@ -165,6 +165,10 @@ static float reported_withdrawal_rate() {{
 {extract_function_body(source, "static float reported_withdrawal_rate()")}
 }}
 
+static uint8_t invalid_temperature_mask() {{
+{extract_function_body(source, "static uint8_t invalid_temperature_mask()")}
+}}
+
 static RuntimeAjaxSnapshotResult captureAjaxTelemetrySnapshot(
     uint32_t messageCursor, AjaxTelemetrySnapshot& snapshot) {{
 {capture}
