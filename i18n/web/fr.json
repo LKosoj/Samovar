@@ -6,6 +6,15 @@
   "get('lang') === 'en' ? 'en' : 'ru'": "get('lang') === 'en' ? 'en' : 'fr'"
  },
  "segments": {
+  "Простой": "Repos",
+  "Выполнение строки": "Exécution de la ligne",
+  "Стабилизация": "Stabilisation",
+  "Ожидание оператора": "Attente de l’opérateur",
+  "Ожидание привода": "Attente de l’actionneur",
+  "Защитное ожидание": "Attente de sécurité",
+  "Этап неизвестен": "Étape inconnue",
+  "Отбор голов": "Collecte des têtes",
+  "Следующая строка": "Ligne suivante",
   "Превышено время ожидания ответа": "Délai de réponse dépassé",
   "Превышено время ожидания данных пивоварения": "Délai dépassé lors du chargement des données de brassage",
   "Отключить звук": "Couper le son",
@@ -367,7 +376,6 @@
   "Текущее время": "Heure actuelle",
   "Время работы": "Durée de fonctionnement",
   "Т в царге": "T colonne",
-  "температур": "températures",
   "Т воды": "T eau",
   "Т в кубе": "T bouilleur",
   "Т в ТСА": "T TCA",
@@ -632,8 +640,6 @@
   "Программа не принята": "Programme non accepté",
   "Файл настроек повреждён или не в формате": "Le fichier de paramètres est corrompu ou n’est pas au format",
   "Файл не в формате настроек Самовара (ожидался JSON-объект": "Le fichier n’est pas au format de paramètres du Samovar (un objet JSON était attendu",
-  "Настройки загружены в форму, но есть ошибки": "Paramètres chargés dans le formulaire, mais il y a des erreurs",
-  "Настройки загружены в форму, нажмите «Сохранить», чтобы применить": "Paramètres chargés dans le formulaire, cliquez sur «Enregistrer» pour les appliquer",
   "Не удалось прочитать файл настроек": "Impossible de lire le fichier de paramètres",
   "Настройки не сохранены. Проверьте поля": "Paramètres non enregistrés. Vérifiez les champs",
   "Настройки сохранены, но новые изменения формы ещё не сохранены": "Paramètres enregistrés, mais les nouvelles modifications du formulaire ne le sont pas encore",
@@ -1580,6 +1586,17 @@
   "ПИД-регулятор меняет нагрев, чтобы удерживать заданную температуру. Сначала используйте автонастройку в режиме Пиво. При ручной настройке меняйте один коэффициент за раз и следите за температурой на графике": "Le régulateur PID modifie la chauffe pour maintenir la température de consigne. Utilisez d’abord l’autoréglage en mode Bière. En réglage manuel, modifiez un seul coefficient à la fois et surveillez la température sur le graphique",
   "реакция на отклонение от заданной температуры. Слишком мало — медленный нагрев; слишком много — превышение температуры и колебания": "réaction à l’écart par rapport à la température de consigne. Trop peu ralentit la chauffe ; trop provoque un dépassement et des oscillations",
   "устранение длительного недогрева. Слишком большое значение вызывает превышение температуры и медленные колебания": "correction d’un sous-chauffage prolongé. Une valeur trop élevée provoque un dépassement et de lentes oscillations",
-  "торможение нагрева при быстром росте температуры. Слишком большое значение усиливает реакцию на шум датчика": "freinage de la chauffe lors d’une montée rapide de la température. Une valeur trop élevée amplifie la réaction au bruit du capteur"
+  "торможение нагрева при быстром росте температуры. Слишком большое значение усиливает реакцию на шум датчика": "freinage de la chauffe lors d’une montée rapide de la température. Une valeur trop élevée amplifie la réaction au bruit du capteur",
+  "Загружено": "Chargé",
+  "Изменено": "Modifié",
+  "Отсутствует в файле": "Absent du fichier",
+  "Пропущено": "Ignoré",
+  "Ошибки": "Erreurs",
+  "Нажмите «Сохранить», чтобы применить": "Appuyez sur Enregistrer pour appliquer",
+  "Возраст данных": "Âge des données",
+  "Достоверных данных ещё нет": "Pas encore de données fiables",
+  "старый номер или неверный адрес": "ancien numéro ou adresse invalide",
+  "датчик не найден": "capteur introuvable",
+  "недопустимое значение": "valeur invalide"
  }
 }

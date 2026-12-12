@@ -38,6 +38,8 @@
       }
     };
 
+    var sensorFields = ['SteamAddr', 'PipeAddr', 'WaterAddr', 'TankAddr', 'ACPAddr'];
+
     HTMLElement.prototype.serialize = function() {
       var obj = {};
       var elements = this.querySelectorAll("input[type='text'], input[type='color'], input[type='checkbox'], input[type='range'], select");
@@ -46,6 +48,10 @@
         var name = element.name;
         var value = element.value;
         if (element.type == 'checkbox') value = element.checked;
+        if (sensorFields.indexOf(name) !== -1 && value !== '-1') {
+          var option = element.options[element.selectedIndex];
+          value = option ? (option.dataset.address || option.textContent).slice(0, 16) : '';
+        }
 
         if (name) {
           obj[name] = value;
@@ -70,12 +76,14 @@
           SamovarApp.showRequestError('Файл не в формате настроек Самовара (ожидался JSON-объект).');
           return;
         }
-        var errors = mapJson(data);
-        if (errors.length > 0) {
-          SamovarApp.showRequestError('Настройки загружены в форму, но есть ошибки: ' + errors.join('; '));
-        } else {
-          SamovarApp.showRequestError('Настройки загружены в форму, нажмите «Сохранить», чтобы применить.', 2);
-        }
+        var result = mapJson(data);
+        var parts = ['Загружено: ' + result.loaded.length];
+        if (result.changed.length) parts.push('Изменено: ' + result.changed.join(', '));
+        if (result.absent.length) parts.push('Отсутствует в файле: ' + result.absent.join(', '));
+        if (result.skipped.length) parts.push('Пропущено: ' + result.skipped.join(', '));
+        if (result.errors.length) parts.push('Ошибки: ' + result.errors.join('; '));
+        var message = parts.join('. ') + '. Нажмите «Сохранить», чтобы применить.';
+        SamovarApp.showRequestError(message, result.errors.length || result.skipped.length ? 1 : 2);
       };
       reader.onerror = function() {
         SamovarApp.showRequestError('Не удалось прочитать файл настроек.');
@@ -84,35 +92,48 @@
     }
 
     function mapJson (data) {
-      var inputs = Array.prototype.slice.call(document.querySelectorAll('form input, form select'));
-
-      for( var i = 0; i < inputs.length; i++){
-        if ( inputs[i].name === "StepperStepMl") {
-            inputs.splice(i, 1);
+      var inputs = Array.prototype.slice.call(document.querySelectorAll('form input, form select'))
+        .filter(function(input) { return input.name && ['text', 'color', 'checkbox', 'range', 'select-one'].indexOf(input.type) !== -1; });
+      var result = { loaded: [], changed: [], absent: [], skipped: [], errors: [] };
+      inputs.forEach(function(input) {
+        var name = input.name;
+        if (!Object.prototype.hasOwnProperty.call(data, name)) { result.absent.push(name); return; }
+        if (name === 'StepperStepMl') { result.skipped.push(name); return; }
+        var value = data[name];
+        if (sensorFields.indexOf(name) !== -1) {
+          if (value !== '-1') {
+            if (typeof value !== 'string' || !/^[0-9a-f]{16}$/i.test(value)) {
+              result.skipped.push(name + ' (старый номер или неверный адрес)');
+              return;
+            }
+            var option = Array.from(input.options).find(function(item) {
+              return Number(item.value) >= 0 && (item.dataset.address || item.textContent).slice(0, 16).toLowerCase() === value.toLowerCase();
+            });
+            if (!option) { result.skipped.push(name + ' (' + value + ': датчик не найден)'); return; }
+            value = option.value;
+          }
         }
-      }
-      var appliedAny = false;
-      Object.keys(data).map(function(dataItem) {
-        inputs.map(function(inputItem) {
-          if (inputItem.name === dataItem && inputItem.type == 'checkbox') {inputItem.checked = data[dataItem]; appliedAny = true; return true;}
-          if (inputItem.name === dataItem) { inputItem.value = data[dataItem]; appliedAny = true; return true; }
-          return false;
-        });
+        if (input.tagName === 'SELECT' && !Array.from(input.options).some(function(option) { return option.value === String(value); })) {
+          result.skipped.push(name + ' (недопустимое значение)');
+          return;
+        }
+        var before = input.type === 'checkbox' ? input.checked : input.value;
+        if (input.type === 'checkbox') input.checked = value;
+        else input.value = value;
+        result.loaded.push(name);
+        if (before !== (input.type === 'checkbox' ? input.checked : input.value)) result.changed.push(name);
       });
-      // Прямое присваивание .value/.checked не порождает событий 'input'/'change',
-      // поэтому форма сама по себе не помечается изменённой - делаем это явно,
-      // только если реально подставили хотя бы одно поле (см. markSetupDirty()).
-      if (appliedAny && typeof window.markSetupDirty === 'function') window.markSetupDirty();
-      // Поля с числовой схемой (setupNumericSchema) проверяем на диапазон/тип, чтобы
-      // сообщить пользователю о конкретной некорректной строке файла, а не молчать.
-      var errors = [];
-      setupNumericSchema.forEach(function (rule) {
-        if (!Object.prototype.hasOwnProperty.call(data, rule.name)) return;
-        var result = SamovarApp.validateNumericInput(rule.name, rule);
-        if (!result.ok) errors.push(result.error);
+      Object.keys(data).forEach(function(name) {
+        if (!inputs.some(function(input) { return input.name === name; })) result.skipped.push(name);
+      });
+      if (result.changed.length && typeof window.markSetupDirty === 'function') window.markSetupDirty();
+      setupNumericSchema.forEach(function(rule) {
+        if (result.loaded.indexOf(rule.name) === -1) return;
+        var validation = SamovarApp.validateNumericInput(rule.name, rule);
+        if (!validation.ok) result.errors.push(validation.error);
       });
       syncWaterTempLabel();
-      return errors;
+      return result;
     }
 
     function syncWaterTempLabel() {

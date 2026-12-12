@@ -30,8 +30,7 @@
   при переполнении логирует и НЕ отправляет строку (сервер ждёт ровно 25 полей после
   sessionId,statusInt - обрезанный мусор хуже отсутствующей строки). blynk_stage_session_start()
   при переполнении режет по границе UTF-8-символа и логирует факт обрезания - буфер сайзится
-  под лимит описания WebServer.ino (250 байт), но экранирование "%"->"&#37;" может раздуть
-  описание сверх любого статического расчёта.
+  под лимит описания WebServer.ino (250 байт).
 - (T2-review-1.md) current_power_volt в format_v34_tail_fields() идёт через format_float(v, 2),
   как и соседние поля - не через голый (String)current_power_volt без клампа.
 - (T3, blynk-log-channel.md) copy_start_session_description() (runtime_helpers.h, переим.
@@ -39,8 +38,7 @@
   сессии на "; ", но БОЛЬШЕ НЕ экранирует запятую - единственный потребитель этой строки
   теперь V35, а сервер (SamovarLogDao.parseSessionStart) разбирает payload как
   split(",", 7): лимит в 7 полей оставляет любые запятые внутри description нетронутыми,
-  в последнем поле. Также раскодирует "&#37;" -> "%" (веб-экранирование SessionDescription
-  в commit_profile_operation() не должно попадать в LOG.DESCRIPTION).
+  в последнем поле.
 """
 import re
 import sys
@@ -329,10 +327,11 @@ if runtime_helpers_h:
             r'description.replace("\r\n", "; ");',
             r'description.replace("\n", "; ");',
             r'description.replace("\r", "; ");',
-            r'description.replace("&#37;", "%");',
         ],
         errors,
     )
+    if 'description.replace("&#37;", "%")' in copy_start_desc_body:
+        errors.append("literal &#37; must remain unchanged in session description")
     if copy_start_desc_body and 'description.replace(",", ";")' in copy_start_desc_body:
         errors.append(
             "copy_start_session_description больше не должен экранировать запятую - "

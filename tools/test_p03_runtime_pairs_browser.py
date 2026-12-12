@@ -68,12 +68,10 @@ BROWSER_TEST = r'''async page => {
     return route.fulfill({status:200, contentType:"application/json", body:JSON.stringify(telemetry(events[cursor] || null))});
   });
   await page.goto(baseUrl + "/chart.htm", {waitUntil:"load"});
-  await page.waitForFunction(() => chart);
-  const loaded = await page.evaluate(async () => {
-    try { return {ok:await chart.loadCsv('/data.csv'), rows:chart.rows.length}; }
-    catch (error) { return {error:String(error)}; }
-  });
-  expect(loaded.ok && loaded.rows === 1, 'Existing CSV history did not load: ' + JSON.stringify(loaded));
+  // Первый /ajax меняет sessionId и запускает повторную загрузку CSV.
+  // Дожидаемся именно её, чтобы ручной запрос не конкурировал с загрузкой страницы.
+  await page.waitForFunction(() => chartSessionId === 101 && chartCsvSessionId === 101);
+  expect(await page.evaluate(() => chart.rows.length === 1), 'Existing CSV history did not load');
   for (let index = 0; index < 3; index++) await page.evaluate(() => SamovarApp.pollAjax(renderTelemetry));
   const closed = await page.evaluate(() => {
     const entry = chart.runtimePairs["00000065:0000000A:00000001"];
@@ -182,7 +180,8 @@ BROWSER_TEST = r'''async page => {
     expect(rendered.detail && rendered.detail.includes('Завершение: порог датчика: не ниже 0 °C по пару') &&
       rendered.detail.includes('Процесс: время: по истечении времени 30 с по таймеру') &&
       rendered.detail.includes('Ожидание: Ожидание температуры пара; автоматически') &&
-      !rendered.detail.includes('Этап:') && !rendered.detail.includes('Строка:') && !rendered.detail.includes('Далее:'),
+      rendered.detail.includes(mode === 6 ? 'Этап неизвестен' : 'Этап: Выполнение строки') &&
+      rendered.detail.includes('Следующая строка: 2') && !rendered.detail.includes('Текущая строка:'),
       "stage explanation is incomplete for mode " + mode + ": " + JSON.stringify(rendered));
     expect(rendered.controls && rendered.controls.includes('нагрев: задано выкл, применяется вкл (источник неизвестен)') &&
       rendered.controls.includes('отбор: задано 2 л/ч, применяется 1 л/ч (по программе)'),
@@ -208,8 +207,9 @@ BROWSER_TEST = r'''async page => {
   });
   expect(unavailable.old.includes('отсутствуют или некорректны') && unavailable.malformed.includes('отсутствуют или некорректны'),
     "old or malformed ui is not explicitly unavailable: " + JSON.stringify(unavailable));
-  expect(unavailable.vignette === '' && unavailable.hidden === 'none',
-    "stage, row and next-row line is still shown: " + JSON.stringify(unavailable));
+  expect(unavailable.vignette.includes('Этап: Отбор голов') && unavailable.vignette.includes('Текущая строка: 3') &&
+    unavailable.vignette.includes('Следующая строка: 4') && unavailable.hidden !== 'none',
+    "stage, row and next-row details missing: " + JSON.stringify(unavailable));
   expect(unavailable.outsideLua.every(text => text.includes('отсутствуют или некорректны')) &&
     unavailable.lua.includes('Lua: настоящий Lua'),
     "Lua status outside Lua was accepted or valid Lua status was lost: " + JSON.stringify(unavailable));

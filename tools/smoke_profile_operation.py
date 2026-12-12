@@ -666,7 +666,8 @@ static OperationError queue_program(
     const ProgramDraft* draft,
     ProgramUpdateAction action,
     uint8_t metadataFlags = 0,
-    const char* description = nullptr) {
+    const char* description = nullptr,
+    SAMOVAR_MODE mode = SAMOVAR_RECTIFICATION_MODE) {
   return queue_profile_operation(
       OPERATION_KIND_PROGRAM,
       nullptr,
@@ -677,8 +678,8 @@ static OperationError queue_program(
       description,
       action == PROGRAM_UPDATE_CLEAR,  // как web_program(): см. static_checks()
       false,
-      SAMOVAR_RECTIFICATION_MODE,
-      SAMOVAR_RECTIFICATION_MODE,
+      mode,
+      mode,
       id);
 }
 
@@ -994,8 +995,14 @@ static void test_save_program_metadata_and_two_saves() {
             "new%description") == OPERATION_ERROR_NONE &&
             run_to_terminal(id).state == OPERATION_STATE_SUCCEEDED,
         "standalone metadata update failed");
-  check(SessionDescription.value() == "new&#37;description",
+  check(SessionDescription.value() == "new%description",
         "metadata owner commit mismatch");
+  const std::string longDescription = std::string(242, 'a') + "%&#37;";
+  check(queue_program(id, nullptr, PROGRAM_UPDATE_NONE,
+            PROFILE_OPERATION_METADATA_DESCRIPTION, longDescription.c_str()) == OPERATION_ERROR_NONE &&
+            run_to_terminal(id).state == OPERATION_STATE_SUCCEEDED &&
+            SessionDescription.value() == longDescription,
+        "percent and literal entity must survive near-limit description");
 }
 
 static void test_failures_preserve_owner_state() {
@@ -1027,6 +1034,18 @@ static void test_failures_preserve_owner_state() {
             liveProgram == 7 && SessionDescription.value() == "old" &&
             programCommitCalls == 0,
         "metadata lock failure exposed partial program/metadata state");
+
+  reset_fixture();
+  Samovar_Mode = SAMOVAR_NBK_MODE;
+  runtimeLockResult = false;
+  check(queue_program(id, &draft, PROGRAM_UPDATE_REPLACE,
+            PROFILE_OPERATION_METADATA_DESCRIPTION, "new", SAMOVAR_NBK_MODE) == OPERATION_ERROR_NONE,
+        "NBK runtime-failure setup queue failed");
+  record = run_to_terminal(id);
+  check(record.state == OPERATION_STATE_FAILED &&
+            record.error == OPERATION_ERROR_RUNTIME_BUSY && persistCalls == 1 &&
+            liveProgram == 44 && SessionDescription.value() == "old",
+        "NBK saved program with missing description must report failure");
 
   reset_fixture();
   settings.Mode = SAMOVAR_DISTILLATION_MODE;

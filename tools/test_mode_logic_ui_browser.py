@@ -142,6 +142,14 @@ BROWSER_TEST = r'''async page => {
       expect(await page.locator("#detector_steam_stability").count() === 0,
              "index must not show steam-stability debug dump on the main screen");
 
+      const details = await page.evaluate(() => {
+        SamovarApp.renderUiDetails({ui:{m:1,p:2,r:2,n:3,e:1,es:4,eo:1,ev:90,eu:1,w:[{q:10,co:3}]}});
+        return document.getElementById('ui_details').textContent;
+      });
+      expect(details.includes('Этап: Нагрев') && details.includes('Текущая строка: 2') &&
+             details.includes('Следующая строка: 3') && details.includes('90 °C') &&
+             details.includes('Подтверждение мощности БК'), 'stage details must reflect the actual UI fields');
+
       // Подробности стабилизации пара (DetectorSteam*/DetectorRecovery*) прошивка
       // больше не отдаёт - их никто не читал. Основная телеметрия и тренд обязаны
       // рисоваться без них, поэтому фикстура их не содержит вовсе.
@@ -157,14 +165,14 @@ BROWSER_TEST = r'''async page => {
                 value:field.textContent.trim(),
                 fits:valueBox.right <= cardBox.right && valueBox.bottom <= cardBox.bottom};
       }, telemetry);
-      expect(rowDelta.label === "Дельта" && rowDelta.value === "-0.20",
+      expect(rowDelta.label === "Дельта" && rowDelta.value === "+0.20",
              "rectification row must show sensor delta instead of unused program temperature");
       expect(rowDelta.fits, "rectification row delta must fit inside the program card");
       const changedDelta = await page.evaluate(sample => {
         SamovarApp.renderScheme({...sample, SteamTemp:77.3, PipeTemp:78.1, ProgramNum:1});
         return document.querySelector(".sec-program [data-tele='_delta']").textContent.trim();
       }, telemetry);
-      expect(changedDelta === "+0.80", "rectification row delta must follow changed sensor readings");
+      expect(changedDelta === "-0.80", "rectification row delta must follow changed sensor readings");
 
       // П46: PowerOn=1 -> реальное состояние "нагрев включён". Портим ТОЛЬКО
       // надпись на кнопке (как будто страница не успела обновиться) и проверяем,

@@ -282,7 +282,7 @@
             }
           };
 
-          var dt = myObj.PipeTemp - myObj.SteamTemp;
+          var dt = myObj.SteamTemp - myObj.PipeTemp;
           document.getElementById('DeltaTemp').innerHTML = dt.toFixed(1);
 
           WithdrawalActive = myObj.WthdrwlStatus > 0;

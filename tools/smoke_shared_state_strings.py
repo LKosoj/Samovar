@@ -216,7 +216,7 @@ if samovar_text:
                 "save_profile_nvs(",
                 "runtime_state_lock(pdMS_TO_TICKS(500))",
                 "program_commit(active_profile_operation.program);",
-                "SessionDescription = escapedDescription;",
+                "SessionDescription = active_profile_operation.description;",
                 "runtime_state_unlock(runtimeLocked);",
             ],
             errors,

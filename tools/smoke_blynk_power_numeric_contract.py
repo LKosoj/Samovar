@@ -47,7 +47,7 @@ handler_contracts = {
         "parse_control_power(param.asStr(), maxPower, value)",
         "if (!result.ok())",
         "report_blynk_numeric_error(16, result);",
-        "set_current_power(value);",
+        "queue_pending_value(pending_voltage_flag, pending_voltage_value, value)",
     ],
     "BLYNK_WRITE(V17)": [
         "parse_control_rate_steps(",
@@ -84,6 +84,13 @@ handler_contracts = {
     ],
 }
 
+v18 = function_body(blynk, "BLYNK_WRITE(V18)")
+require_ordered_tokens("BLYNK_WRITE(V18)", v18,
+                       ["queue_samovar_command(SAMOVAR_SETBODYTEMP)",
+                        'report_blynk_refusal(18, "BUSY")'], errors)
+if "set_body_temp(" in v18:
+    errors.append("V18 bypasses the shared temperature command")
+
 for signature, ordered in handler_contracts.items():
     body = function_body(blynk, signature)
     require_ordered_tokens(signature, body, ordered, errors)
@@ -98,7 +105,7 @@ for signature, ordered in handler_contracts.items():
     if "return;" not in invalid_body:
         errors.append(f"{signature} invalid branch does not return before side effects")
     side_effects = {
-        "BLYNK_WRITE(V16)": ("set_current_power(",),
+        "BLYNK_WRITE(V16)": ("queue_pending_value(",),
         "BLYNK_WRITE(V17)": ("set_pump_speed(",),
         "BLYNK_WRITE(V12)": ("queue_samovar_command(",),
         "BLYNK_WRITE(V13)": ("enter_manual_pause(", "resume_from_pause("),

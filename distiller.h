@@ -65,12 +65,16 @@ DistPredictionReason distProcessPredictionReason = DIST_PREDICTION_AWAITING_BOIL
 // включён, SamSetup.DistTimeF > 0 минут задано пользователем, и температура куба
 // не растёт больше чем на 0.1°C за DistTimeF минут. Состояние (d_s_temp_finish/
 // d_s_time_min, Samovar.h) общее для обоих режимов и сбрасывается в
-// reset_process_state() (sensorinit.h) - здесь дополнительный сброс не нужен,
-// функция самокорректируется за один тик при "чужом" наследии. Функция НЕ
+// reset_process_state() (sensorinit.h), а также при нарушении условий ниже.
+// Функция НЕ
 // завершает процесс сама (у distiller.h и BK.h разные finish()) - вызывающий
 // обязан сам вызвать свой *_finish() при true.
 inline bool dist_plateau_finish_due() {
-  if (!(TankSensor.avgTemp > 90 && PowerOn && SamSetup.DistTimeF > 0)) return false;
+  if (!(TankSensor.avgTemp > 90 && PowerOn && SamSetup.DistTimeF > 0)) {
+    d_s_temp_finish = 0;
+    d_s_time_min = 0;
+    return false;
+  }
   if (abs(TankSensor.avgTemp - d_s_temp_finish) > 0.1) {
     d_s_temp_finish = TankSensor.avgTemp;
     d_s_time_min = millis();

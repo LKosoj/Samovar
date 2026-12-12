@@ -498,13 +498,6 @@ static OperationError commit_profile_operation() {
     }
   }
 
-  String escapedDescription;
-  if ((active_profile_operation.flags &
-       PROFILE_OPERATION_METADATA_DESCRIPTION) != 0) {
-    escapedDescription = active_profile_operation.description;
-    escapedDescription.replace("%", "&#37;");
-  }
-
   bool persistFailed = false;
   // Текст отказа NVS отправляется без удержания runtime_state_lock: save_profile_nvs()
   // выполняется до захвата xRuntimeStateSemaphore, а SendMsg() идёт в
@@ -563,7 +556,7 @@ static OperationError commit_profile_operation() {
   if (hasMetadata) {
     runtimeLocked = runtime_state_lock(pdMS_TO_TICKS(500));
     if (!runtimeLocked) {
-      SendMsg(TR(MAIN_PROFILE_OP_CANCELLED_BUSY, "Операция профиля отменена: runtime state занят."), WARNING_MSG);
+      SendMsg(TR(MAIN_PROFILE_OP_CANCELLED_BUSY, "Описание не обновлено: данные заняты."), WARNING_MSG);
       if (!hasSettings && !persistNbkProgram && !modeChange) {
         return OPERATION_ERROR_RUNTIME_BUSY;
       }
@@ -605,7 +598,7 @@ static OperationError commit_profile_operation() {
   if (runtimeLocked &&
       (active_profile_operation.flags &
        PROFILE_OPERATION_METADATA_DESCRIPTION) != 0) {
-    SessionDescription = escapedDescription;
+    SessionDescription = active_profile_operation.description;
   }
   runtime_state_unlock(runtimeLocked);
   if (hasSettings) {
@@ -649,7 +642,8 @@ static OperationError commit_profile_operation() {
     }
   }
 #endif
-  return persistFailed ? OPERATION_ERROR_PROFILE_PERSIST_FAILED : OPERATION_ERROR_NONE;
+  if (persistFailed) return OPERATION_ERROR_PROFILE_PERSIST_FAILED;
+  return hasMetadata && !runtimeLocked ? OPERATION_ERROR_RUNTIME_BUSY : OPERATION_ERROR_NONE;
 }
 
 static void set_profile_operation_terminal(
@@ -4190,12 +4184,12 @@ static void tick_apply_pending_pnbk() {
     }
   }
   if (hasPendingPnbk) {
-    bool pnbkDone = !PowerOn;
+    bool pnbkDone = !PowerOn || Samovar_Mode != SAMOVAR_NBK_MODE;
     // [W-4] PowerOn проверяем на момент ИСПОЛНЕНИЯ (не только при постановке флага в async):
     //        питание могло выключиться между запросом и выполнением (команда SAMOVAR_POWER
     //        обрабатывается в этом же loop раньше). Флаг сбрасываем всегда — устаревшую
     //        команду при возврате питания не исполняем.
-    if (PowerOn) {
+    if (!pnbkDone) {
       I2CStepperDevice* pump = i2c_stepper_selected_pump();
       // [Ремонт-2026-09-02 П4] На Оптимизации/Работе НБК ручная pnbk обходит алгоритм —
       // до разбора pnbk.kind, dispatch пропускается, флаг снимается через pnbkDone=true.
@@ -4483,7 +4477,7 @@ void loop() {
         mode_apply_power_on_command(commandMsg.command);
         break;
       case SAMOVAR_BK_NEXT:
-        run_bk_program(ProgramNum + 1);
+        if (!bk_work_power_pending) run_bk_program(ProgramNum + 1);
         break;
       case SAMOVAR_NBK:
 #ifdef SAMOVAR_USE_POWER
@@ -4811,7 +4805,7 @@ static UiStateDescriptor build_ui_state_from_loop() {
         currentType == 'S' ? UI_END_SOURCE_TANK : UI_END_SOURCE_STEAM, UI_END_OPERATION_LE,
         true, row.Speed * 100.0f, UI_UNIT_PCT, false, 0};
     if (mode == SAMOVAR_BK_MODE && bk_work_power_pending) {
-      value.waits[value.waitCount++] = {UI_WAIT_NBK_TRANSITION, UI_CONTINUATION_ACTUATOR};
+      value.waits[value.waitCount++] = {UI_WAIT_BK_WORK_POWER, UI_CONTINUATION_ACTUATOR};
       value.phase = UI_PHASE_ACTUATOR_WAIT;
     }
   }
@@ -4870,7 +4864,8 @@ static UiStateDescriptor build_ui_state_from_loop() {
       value.waits[value.waitCount++] = {UI_WAIT_MANUAL_BEER, UI_CONTINUATION_OPERATOR};
       value.phase = UI_PHASE_OPERATOR_WAIT;
     }
-    if (currentType == 'C' && beerSkipConfirmProgramNum == ProgramNum) {
+    if (currentType == 'C' && beerSkipConfirmProgramNum == ProgramNum &&
+        (int32_t)(millis() - beerSkipConfirmDeadlineMs) < 0) {
       value.waits[value.waitCount++] = {UI_WAIT_BEER_SKIP_COOL_CONFIRM, UI_CONTINUATION_OPERATOR};
       value.phase = UI_PHASE_OPERATOR_WAIT;
     }
@@ -5003,7 +4998,7 @@ static UiStateDescriptor build_ui_state_from_loop() {
         reason == UI_WAIT_BEER_HOLD_CLOCK_FREEZE ||
         reason == UI_WAIT_SUVID_HOLD_OUTSIDE_BAND ||
         reason == UI_WAIT_CHEESE_HOLD_CLOCK_FREEZE) value.phase = UI_PHASE_HOLD;
-    else if (reason == UI_WAIT_NBK_TRANSITION || reason == UI_WAIT_CHEESE_DOSE)
+    else if (reason == UI_WAIT_NBK_TRANSITION || reason == UI_WAIT_BK_WORK_POWER || reason == UI_WAIT_CHEESE_DOSE)
       value.phase = UI_PHASE_ACTUATOR_WAIT;
     else if (reason == UI_WAIT_RECT_STEAM || reason == UI_WAIT_RECT_PIPE ||
              reason == UI_WAIT_RECT_DETECTOR || reason == UI_WAIT_NBK_SAFE)

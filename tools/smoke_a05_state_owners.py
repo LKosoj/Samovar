@@ -397,6 +397,7 @@ uint8_t ProgramLen = 3;
 bool bk_work_power_pending = false;
 float bk_pwm = 456.0f;
 uint8_t beerSkipConfirmProgramNum = 0xFF;
+unsigned long beerSkipConfirmDeadlineMs = 0;
 unsigned long begintime = 0;
 bool mixer_status = true;
 bool i2cStepperMixerManualHold = false;
@@ -869,6 +870,29 @@ int main() {
       nbkFirst.controls[0].source != UI_CONTROL_SOURCE_PROGRAM) return 24;
   nbkUiPowerApplied = false; nbkUiFeedApplied = false;
   if (build_ui_state_from_loop().controlCount != 0) return 25;
+
+  Samovar_Mode = SAMOVAR_BK_MODE;
+  PowerOn = true; ProgramNum = 1; ProgramLen = 3; programType = 'T';
+  program[1].WType = 'T'; bk_work_power_pending = true;
+  UiStateDescriptor bkPending = build_ui_state_from_loop();
+  if (bkPending.waitCount != 1 || bkPending.waits[0].reason != UI_WAIT_BK_WORK_POWER ||
+      bkPending.phase != UI_PHASE_ACTUATOR_WAIT) {
+    std::cerr << "BK work power must expose actuator wait and matching reason\n"; return 60;
+  }
+  bk_work_power_pending = false;
+  if (build_ui_state_from_loop().waitCount != 0) {
+    std::cerr << "BK wait must end after power is applied\n"; return 61;
+  }
+  Samovar_Mode = SAMOVAR_BEER_MODE; programType = 'C'; program[1].WType = 'C';
+  beerSkipConfirmProgramNum = 1; beerSkipConfirmDeadlineMs = fakeMillis + 10000;
+  if (build_ui_state_from_loop().waitCount != 1) {
+    std::cerr << "beer confirmation must be visible within its window\n"; return 62;
+  }
+  fakeMillis += 10000;
+  if (build_ui_state_from_loop().waitCount != 0) {
+    std::cerr << "beer confirmation must disappear after ten seconds\n"; return 63;
+  }
+  beerSkipConfirmProgramNum = 0xFF;
 
   // Работающий насос пивной строки должен появляться отдельным control со
   // скоростью программы и фактически подтверждённой скоростью устройства.

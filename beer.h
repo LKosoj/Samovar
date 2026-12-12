@@ -421,6 +421,13 @@ inline bool beer_validate_program(String& errorMessage) {
 void beer_proc() {
   if (SamovarStatusInt != SAMOVAR_STATUS_BEER) return;
 
+  if (beerSkipConfirmProgramNum != 0xFF &&
+      (int32_t)(millis() - beerSkipConfirmDeadlineMs) >= 0) {
+    beerSkipConfirmProgramNum = 0xFF;
+    runtime_pair_end(UI_WAIT_BEER_SKIP_COOL_CONFIRM, RUNTIME_PAIR_RESUMED,
+                     TR(BEER_SKIP_CONFIRM_EXPIRED, "Время подтверждения истекло"), NOTIFY_MSG);
+  }
+
   // [Ревью 24.08, дефект 2] Если активная строка 'L' держит startval на
   // SAMOVAR_STARTVAL_BEER_START (run_beer_program() не successfully добежал до
   // бампа startval, пока job активен), а beer_finish() перед этим упёрся в
@@ -506,7 +513,7 @@ void run_beer_program(uint8_t num) {
     if (beer_control_sensor(program[ProgramNum].TempSensor, confirmSensor, confirmSensorName) &&
         sensor_valid(*confirmSensor) && confirmSensor->avgTemp > program[ProgramNum].Temp) {
       unsigned long nowMsConfirm = millis();
-      if (beerSkipConfirmProgramNum != ProgramNum || nowMsConfirm > beerSkipConfirmDeadlineMs) {
+      if (beerSkipConfirmProgramNum != ProgramNum || (int32_t)(nowMsConfirm - beerSkipConfirmDeadlineMs) >= 0) {
         beerSkipConfirmProgramNum = ProgramNum;
         beerSkipConfirmDeadlineMs = nowMsConfirm + BEER_SKIP_CONFIRM_WINDOW_MS;
         runtime_pair_begin(UI_WAIT_BEER_SKIP_COOL_CONFIRM,

@@ -663,7 +663,9 @@ String get_beer_status_text() {
   // [P2 п.9] Индикатор ожидания подтверждения пропуска охлаждения на горячем сусле.
   // extern: beer.h (где определена переменная) подключается позже logic.h в Samovar.ino.
   extern uint8_t beerSkipConfirmProgramNum;
-  if (beerSkipConfirmProgramNum == ProgramNum) local += TR(LOGIC_BEER_WAIT_SKIP_COOL, "Ожидание подтверждения пропуска охлаждения; ");
+  extern unsigned long beerSkipConfirmDeadlineMs;
+  if (beerSkipConfirmProgramNum == ProgramNum &&
+      (int32_t)(millis() - beerSkipConfirmDeadlineMs) < 0) local += TR(LOGIC_BEER_WAIT_SKIP_COOL, "Ожидание подтверждения пропуска охлаждения; ");
   ProgramType currentType = current_program_type();
   if (startval == SAMOVAR_STARTVAL_BEER_HEATING && currentType == 'M') {
     float currentTemp = getBeerCurrentTemp();

@@ -90,7 +90,11 @@
   let offlineThreshold = 3;
   let isOffline = false;
   let runtimeBusyCounter = 0;
-  let lastValidTelemetryAt = Date.now();
+  let lastValidTelemetryAt = 0;
+  let telemetryStartedAt = Date.now();
+  let telemetryErrorText = null;
+  let telemetryErrorEntry = null;
+  let telemetryErrorCount = 0;
   let messages = [];
   let messagesRevision = 0;
   let renderedMessagesRevision = -1;
@@ -920,7 +924,16 @@
 
   function assertOnline() {
     if (bootstrapPending || bootstrapBlocked) throw new Error('Начальные данные ещё не загружены: действие заблокировано.');
-    if (isOffline) throw new Error('Нет связи: действие заблокировано.');
+    if (isOffline || (telemetryPageStarted && !lastValidTelemetryAt)) throw new Error('Нет связи: действие заблокировано.');
+  }
+
+  function renderTelemetryAge() {
+    const seconds = Math.floor((Date.now() - lastValidTelemetryAt) / 1000);
+    const live = byId('telemetryAgeLive');
+    if (live) live.textContent = lastValidTelemetryAt ? ' +' + seconds + ' с' : '';
+    if (clockStale) {
+      byId('telemetryAge').textContent = lastValidTelemetryAt ? 'Возраст данных: ' + seconds + ' сек' : 'Достоверных данных ещё нет';
+    }
   }
 
   // Обрыв связи: вся страница приглушается и блокируется (клики, клавиатура,
@@ -945,10 +958,11 @@
       if (!dialog) {
         dialog = document.createElement('dialog');
         dialog.id = 'connectionLostDialog';
-        dialog.innerHTML = '<p>Обрыв связи!</p><button type="button" onclick="SamovarApp.setSoundEnabled(false); this.disabled = true;">Отключить звук</button>';
+        dialog.innerHTML = '<p>Обрыв связи!</p><p id="telemetryAge"></p><button type="button" onclick="SamovarApp.setSoundEnabled(false); this.disabled = true;">Отключить звук</button>';
         dialog.addEventListener('cancel', function (event) { event.preventDefault(); });
         document.body.appendChild(dialog);
       }
+      renderTelemetryAge();
       dialog.querySelector('button').disabled = false;
       dialog.showModal();
     } else {
@@ -960,6 +974,7 @@
   }
 
   function setConnectionError(staleTelemetry) {
+    if (isOffline) return;
     if (!staleTelemetry && offlineCounter < offlineThreshold) {
       offlineCounter++;
       return;
@@ -967,13 +982,11 @@
     setConnectionIcon('Red_light.gif');
     connectionAlarm = true;
     addMessage('Обрыв связи!', 0);
-    setTimeout(function () {
-      isOffline = true;
-      if (connectionIds) offlineCounter = 0;
-      else offlineCounter++;
-      applyStaleVisuals(true);
-      if (onConnectionChange) onConnectionChange(true);
-    }, 100);
+    isOffline = true;
+    if (connectionIds) offlineCounter = 0;
+    else offlineCounter++;
+    applyStaleVisuals(true);
+    if (onConnectionChange) onConnectionChange(true);
   }
 
   function setConnectionOk() {
@@ -1388,9 +1401,10 @@
       renderUiControls(null);
       return;
     }
-    // Этап, номер строки и «далее» уже есть в шапке и в карточке «Текущая строка».
-    // Здесь остаётся только то, чего сверху нет: чем строка кончится, почему ждём, Lua.
-    const lines = [];
+    const phases = ['Простой', 'Выполнение строки', 'Нагрев', 'Стабилизация', 'Выдержка', 'Охлаждение', 'Ожидание оператора', 'Ожидание привода', 'Защитное ожидание', 'Операция Lua', 'Завершение', 'Ошибка', 'Этап неизвестен', 'Отбор голов'];
+    const lines = [ui.p === 12 ? phases[ui.p] : 'Этап: ' + phases[ui.p]];
+    if (ui.r !== undefined) lines.push('Текущая строка: ' + ui.r);
+    if (ui.n !== undefined) lines.push('Следующая строка: ' + ui.n);
     if (ui.e !== undefined) lines.push('Завершение: ' + formatUiCondition(ui));
     if (ui.g && ui.g.length) lines.push('Процесс: ' + ui.g.map(formatUiCondition).join('; '));
     if (Array.isArray(ui.w) && ui.w.length) {
@@ -1600,7 +1614,7 @@
             runtimeBusyCounter = 0;
             activeSinks.message(RUNTIME_BUSY_WARNING, 1);
           }
-          if (Date.now() - lastValidTelemetryAt >= offlineThreshold * 2000) {
+          if (Date.now() - (lastValidTelemetryAt || telemetryStartedAt) >= offlineThreshold * 2000) {
             activeSinks.connection(true, true);
           }
           return false;
@@ -1620,9 +1634,9 @@
       try {
         events = validateRuntimeEvents(data);
         const heaterTelemetry = validateHeaterTelemetry(data);
-        lastValidTelemetryAt = Date.now();
-        activeSinks.connection(false);
         renderFn(data);
+        // Первые события после обрыва должны попасть в ленту ещё до разблокировки.
+        const deliverEvent = activeSinks.message === addMessage ? pushMessage : activeSinks.message;
         notifyTelemetryListeners(data);
         if (!messageCursorBootstrapped) {
           // Бутстрап (первая загрузка страницы/вкладки): не переигрываем бэклог
@@ -1648,7 +1662,7 @@
               // перегонки - это событие, о котором оператор обязан узнать (нагрев
               // снят, программа восстанавливается из снимка). Прошивка сама о старте
               // не сообщает, поэтому единственный признак - именно откат счётчика.
-              if (deviceRestarted) activeSinks.message(MESSAGE_REBOOT_WARNING, 1);
+              if (deviceRestarted) deliverEvent(MESSAGE_REBOOT_WARNING, 1);
               notifyRuntimePairListeners(null, deviceRestarted ? 'reboot' : 'gap');
             }
             if (event.kind === 'message') {
@@ -1656,7 +1670,7 @@
               const prefix = event.text.indexOf('Тревога! ') === 0
                 ? 'Тревога! '
                 : (event.text.indexOf('Предупреждение! ') === 0 ? 'Предупреждение! ' : '');
-              activeSinks.message(pair ? prefix + pair.text : event.text.replace(MESSAGE_TAG_PATTERN, ''), event.level);
+              deliverEvent(pair ? prefix + pair.text : event.text.replace(MESSAGE_TAG_PATTERN, ''), event.level);
               if (pair) notifyRuntimePairListeners(pair, null);
             } else {
               activeSinks.log(
@@ -1668,9 +1682,14 @@
           }
         }
         updateHeaterAlarmLatched(heaterTelemetry.heaterAlarmLatched, heaterTelemetry.reason);
+        lastValidTelemetryAt = Date.now();
+        telemetryErrorText = null;
+        telemetryErrorEntry = null;
+        activeSinks.connection(false);
         return true;
       } catch (err) {
-        reportUiError(err, activeSinks.message);
+        reportUiError(err, activeSinks.message, true);
+        if (Date.now() - (lastValidTelemetryAt || telemetryStartedAt) >= offlineThreshold * 2000) activeSinks.connection(true, true);
         return false;
       }
     } finally {
@@ -1679,11 +1698,24 @@
     }
   }
 
-  function reportUiError(err, messageSink) {
+  function reportUiError(err, messageSink, coalesce) {
     console.log('UI update error:', err);
-    (messageSink || addMessage)(
-      'Ошибка обновления интерфейса: ' + (err && err.message ? err.message : err), 1
-    );
+    const sink = messageSink || addMessage;
+    const errorText = 'Ошибка обновления интерфейса: ' + (err && err.message ? err.message : err);
+    if (coalesce && sink === addMessage && telemetryErrorText === errorText &&
+        telemetryErrorEntry && messages[messages.length - 1] === telemetryErrorEntry) {
+      telemetryErrorCount++;
+      telemetryErrorEntry.msg = errorText + ' (×' + telemetryErrorCount + ')';
+      messagesRevision++;
+      showMessages();
+      return;
+    }
+    sink(errorText, 1);
+    if (coalesce) {
+      telemetryErrorText = errorText;
+      telemetryErrorCount = 1;
+      telemetryErrorEntry = sink === addMessage && !isOffline ? messages[messages.length - 1] : null;
+    }
   }
 
   function startPollLoop(fn, intervalMs) {
@@ -1784,6 +1816,12 @@
     } finally {
       bootstrapPending = false;
       document.body.inert = false;
+      if (!bootstrapLoaded) {
+        document.querySelectorAll('form button, form input, form select, form textarea').forEach(function (element) {
+          if (element.classList.contains('request-error-close')) return;
+          element.disabled = true;
+        });
+      }
       if (!bootstrapLoaded) bootstrapStarted = false;
     }
   }
@@ -1840,6 +1878,19 @@
     }
 
     telemetryPageStarted = true;
+    telemetryStartedAt = Date.now();
+    document.body.inert = true;
+    const clock = byId('crnt_tm');
+    if (clock) {
+      const age = document.createElement('span');
+      age.id = 'telemetryAgeLive';
+      clock.insertAdjacentElement('afterend', age);
+    }
+    (function updateLiveAge() {
+      renderTelemetryAge();
+      if (!isOffline && Date.now() - (lastValidTelemetryAt || telemetryStartedAt) >= offlineThreshold * 2000) setConnectionError(true);
+      setTimeout(updateLiveAge, 1000);
+    })();
     storeMessageHistory = pageOptions.storeMessageHistory !== false;
     onLastMessageRemoved = pageOptions.onLastMessageRemoved || null;
     onConnectionChange = pageOptions.onConnectionChange || null;
@@ -2463,7 +2514,7 @@
     const kind = schemeKind();
     const v = Object.assign({}, data);
     const steam = num(data.SteamTemp), pipe = num(data.PipeTemp);
-    v._delta = steam !== null && pipe !== null ? pipe - steam : null;
+    v._delta = steam !== null && pipe !== null ? steam - pipe : null;
     const bodySteam = num(data.BodyTemp_Steam), bodyPipe = num(data.BodyTemp_Pipe);
     v._steamSet = bodySteam > 0 ? bodySteam : null;
     v._pipeSet = bodyPipe > 0 ? bodyPipe : null;

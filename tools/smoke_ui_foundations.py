@@ -270,7 +270,7 @@ def check_app_js(errors):
     errors.append(str(exc))
     poll_body = ""
   if poll_body:
-    if "reportUiError(err, activeSinks.message)" not in poll_body:
+    if "reportUiError(err, activeSinks.message, true)" not in poll_body:
       errors.append("data_raw/app.js pollAjax() does not report render/event errors through the selected message sink")
     if "setConnectionError" in poll_body:
       errors.append("data_raw/app.js pollAjax() catches DOM render errors through setConnectionError")
