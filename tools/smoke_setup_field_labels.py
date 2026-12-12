@@ -148,7 +148,7 @@ function freshEnv() {
   }
 
   const env = {
-    window: {},
+    window: { addEventListener: function () {} },
     document: doc,
     console: console,
   };

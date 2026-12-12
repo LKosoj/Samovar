@@ -47,7 +47,8 @@ def validate(pages: dict[str, str]) -> list[str]:
         ),
         "calibrate_ph.htm": (
             "data.cheesePhSlope", "data.cheesePhOffset",
-            "fetch('/save'", "SamovarApp.startTelemetryPage(renderCalibrationTelemetry",
+            "SamovarApp.requestWithTimeout('/save', {method:'POST'", "SamovarApp.waitForOperation(accepted.operationId)",
+            "SamovarApp.startTelemetryPage(renderCalibrationTelemetry",
         ),
     }
     for name, tokens in required.items():

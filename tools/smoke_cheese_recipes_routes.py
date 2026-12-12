@@ -33,7 +33,7 @@ for token in (
     "Authorization: 'Bearer ' + state.token",
     "new DOMParser()",
     "new FileReader()",
-    "fetch('/program', { method: 'POST'",
+    "SamovarApp.postProgram(byId('programPreview').closest('section'))",
     "if (bootstrap.i2cMixer === true) byId('mixerDevice').value = '2';",
     'id="doserMode"',
     'id="mixerKind"',

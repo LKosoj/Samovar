@@ -61,9 +61,10 @@ jobs:
             --output ".pio/build/${{ matrix.env_name }}/build-metadata.json"
           python -m json.tool ".pio/build/${{ matrix.env_name }}/build-metadata.json" >/dev/null
 
+  # На Ubuntu 26.04 cppcheck 2.19 не разбирает __has_include в Samovar.h.
   static-analysis:
     name: Static Analysis (cppcheck)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -83,7 +84,7 @@ jobs:
 
   static-analysis-force:
     name: Static Analysis (cppcheck --force, extended, baseline-gated)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -127,9 +128,10 @@ jobs:
       - name: Run all smoke tests
         run: python tools/run_smoke_tests.py --timeout 60
 
+  # Закреплённая версия Playwright не устанавливает Chromium на Ubuntu 26.04.
   browser-ui:
     name: Browser UI tests (Playwright)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@v4
