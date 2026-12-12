@@ -934,6 +934,7 @@ def main() -> int:
         temp = Path(temp_dir)
         site = temp / "site"
         prepare_site(site / "default", DEFAULT_SENSOR_COLORS)
+        shutil.copyfile(site / "default" / "sensor-temperatures", site / "sensor-temperatures")
         custom_colors = dict(DEFAULT_SENSOR_COLORS)
         custom_colors["PipeColor"] = "#21303d"
         prepare_site(site / "custom", custom_colors)

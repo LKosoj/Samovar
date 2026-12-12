@@ -43,7 +43,8 @@ BROWSER_TEST = r'''async page => {
     sessionId, crnt_tm: time, stm: "00:00:00", SteamTemp: steam, PipeTemp: steam - 1,
     WaterTemp: 20, TankTemp: 80, ACPTemp: 20, VolumeAll: 0, ActualVolumePerHour: 0,
     WthdrwlProgress: 0, Status: "Готов", PrgType: "", bme_temp: 20, heap: 1,
-    rssi: -50, fr_bt: 1, UseBBuzzer: false, PowerOn: 0
+    rssi: -50, fr_bt: 1, UseBBuzzer: false, PowerOn: 0,
+    heaterAlarmLatched: 0, heaterAlarmReason: "", latestMessageSequence: 0
   });
 
   page.on("pageerror", error => errors.push(error.message));

@@ -30,6 +30,21 @@ TOKEN = "0123456789abcdef0123456789abcdef"
 BROWSER_TEST = r'''async page => {
   const baseUrl = __BASE_URL__, token = __TOKEN__, xml = __XML__, uiBootstrap = __UI_BOOTSTRAP__;
   const apiRequests = [], errors = [];
+  const telemetry = {
+    version:'test', crnt_tm:'12:00:00', stm:'00:01:00', SteamTemp:78.1,
+    PipeTemp:77.9, WaterTemp:20.2, TankTemp:82.3, ACPTemp:40.1,
+    bme_pressure:760, start_pressure:759.5, prvl:1.2, VolumeAll:0,
+    ActualVolumePerHour:0, WthdrwlProgress:0, CurrrentSpeed:0, CurrrentStepps:0,
+    TargetStepps:0, WthdrwlStatus:0, ProgramNum:0, DetectorTrend:0,
+    DetectorStatus:0, useautospeed:false, current_power_volt:0, target_power_volt:0,
+    current_power_mode:'0', current_power_p:0, WFtotalMl:0, WFflowRate:0,
+    bme_temp:24, heap:200000, rssi:-50, fr_bt:300000, UseBBuzzer:false,
+    PauseOn:0, BeerManualPause:0, PrgType:'', Status:'Готов', Lstatus:'',
+    TimeRemaining:0, TotalTime:0, alc:0, stm_alc:0, ISspd:0, wp_spd:0,
+    i2c_pump_present:0, i2c_pump_running:0, i2c_pump_remaining_ml:0,
+    i2c_pump_speed:0, PowerOn:0, heaterAlarmLatched:0, heaterAlarmReason:'',
+    latestMessageSequence:0, sessionId:0
+  };
   const expect = (condition, message) => { if (!condition) throw new Error(message); };
   let bootstrapMode = 2, bootstrapToken = token, bootstrapFailure = false, filtersFailure = false, expectedRequestError = false;
   page.on('console', message => {
@@ -46,7 +61,7 @@ BROWSER_TEST = r'''async page => {
       bootstrapFailure ? {message: 'bootstrap unavailable'} : {mode: bootstrapMode, blynkToken: bootstrapToken}
     )
   }));
-  await page.route('**/ajax?messageCursor=*', route => route.fulfill({status: 200, contentType: 'application/json', body: '{}'}));
+  await page.route('**/ajax?messageCursor=*', route => route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify(telemetry)}));
   await page.route('https://www.samovar-tool.ru/beerxml/v1/**', route => {
     const request = route.request(), url = request.url();
     apiRequests.push({url, authorization: request.headers().authorization || ''});

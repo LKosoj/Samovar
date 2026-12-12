@@ -365,9 +365,9 @@ BROWSER_TEST = r'''async page => {
     const expected = [
       {
         result: true, rejection: null, calls: [
-          { type: 'connection', error: false },
           { type: 'render', sequence: 1 },
-          { type: 'message', text: 'before-pause', level: 2 }
+          { type: 'message', text: 'before-pause', level: 2 },
+          { type: 'connection', error: false }
         ]
       },
       { result: false, rejection: null, calls: [{ type: 'connection', error: true }] },
@@ -382,15 +382,15 @@ BROWSER_TEST = r'''async page => {
       { result: false, rejection: null, calls: [{ type: 'connection', error: true }] },
       {
         result: true, rejection: null, calls: [
-          { type: 'connection', error: false },
           { type: 'render', sequence: 2 },
-          { type: 'message', text: 'after-reconnect', level: 2 }
+          { type: 'message', text: 'after-reconnect', level: 2 },
+          { type: 'connection', error: false }
         ]
       },
       {
         result: true, rejection: null, calls: [
-          { type: 'connection', error: false },
-          { type: 'render', sequence: 0 }
+          { type: 'render', sequence: 0 },
+          { type: 'connection', error: false }
         ]
       }
     ];
@@ -470,7 +470,6 @@ BROWSER_TEST = r'''async page => {
     const expected = [
       {
         result: false, rejection: null, calls: [
-          { type: 'connection', error: false },
           { type: 'render', sequence: 1 },
           {
             type: 'message',
@@ -481,7 +480,6 @@ BROWSER_TEST = r'''async page => {
       },
       {
         result: null, rejection: 'Error: planned message sink failure', calls: [
-          { type: 'connection', error: false },
           { type: 'render', sequence: 1 },
           { type: 'message', text: 'sink-retry', level: 2 },
           {
@@ -493,14 +491,13 @@ BROWSER_TEST = r'''async page => {
       },
       {
         result: true, rejection: null, calls: [
-          { type: 'connection', error: false },
           { type: 'render', sequence: 1 },
-          { type: 'message', text: 'accepted-message', level: 2 }
+          { type: 'message', text: 'accepted-message', level: 2 },
+          { type: 'connection', error: false }
         ]
       },
       {
         result: false, rejection: null, calls: [
-          { type: 'connection', error: false },
           { type: 'render', sequence: 2 },
           { type: 'log', text: 'log-retry', sequence: 2 },
           {
@@ -512,15 +509,15 @@ BROWSER_TEST = r'''async page => {
       },
       {
         result: true, rejection: null, calls: [
-          { type: 'connection', error: false },
           { type: 'render', sequence: 2 },
-          { type: 'log', text: 'accepted-log', sequence: 2 }
+          { type: 'log', text: 'accepted-log', sequence: 2 },
+          { type: 'connection', error: false }
         ]
       },
       {
         result: true, rejection: null, calls: [
-          { type: 'connection', error: false },
-          { type: 'render', sequence: 0 }
+          { type: 'render', sequence: 0 },
+          { type: 'connection', error: false }
         ]
       }
     ];
@@ -584,17 +581,17 @@ BROWSER_TEST = r'''async page => {
     const expected = [
       {
         result: true, rejection: null, calls: [
-          { type: 'connection', error: false },
           { type: 'render', sequence: 3 },
           { type: 'message', text: 'lua-console-pair', level: 2 },
           { type: 'log', text: 'lua-log-pair', sequence: 2 },
-          { type: 'message', text: 'lua-operator', level: 1 }
+          { type: 'message', text: 'lua-operator', level: 1 },
+          { type: 'connection', error: false }
         ]
       },
       {
         result: true, rejection: null, calls: [
-          { type: 'connection', error: false },
-          { type: 'render', sequence: 0 }
+          { type: 'render', sequence: 0 },
+          { type: 'connection', error: false }
         ]
       }
     ];

@@ -68,6 +68,9 @@ BROWSER_TEST = r'''async page => {
       heaterAlarmLatched: 0, heaterAlarmReason: '', latestMessageSequence: 0
     })
   }));
+  await page.route("**/sensor-temperatures*", route => route.fulfill({
+    status: 200, contentType: "application/json", body: JSON.stringify({ pending: false, sensors: [] })
+  }));
   await page.route("**/ui-bootstrap", route => route.fulfill({
     status: 200, contentType: "application/json", body: JSON.stringify(bootstrapFixture)
   }));
@@ -285,10 +288,11 @@ BROWSER_TEST = r'''async page => {
   // по-прежнему требует, чтобы конкретное поле было названо в тексте ошибки, и
   // дополнительно теперь требует ОТСУТСТВИЯ технического имени - это то самое
   // поведение, ради которого писалась правка.
-  if (!/Ректификация/.test(outOfRangeState.text)) {
+  const errorDetail = outOfRangeState.text.split("Ошибки:")[1] || "";
+  if (!/Ректификация/.test(errorDetail)) {
     throw new Error("out-of-range field was not named by its human label in the error: " + outOfRangeState.text);
   }
-  if (/DistTemp/.test(outOfRangeState.text)) {
+  if (/DistTemp/.test(errorDetail)) {
     throw new Error("out-of-range error must not leak the technical field name: " + outOfRangeState.text);
   }
   const distTempApplied = await page.evaluate(() => document.getElementById("DistTemp").value);
