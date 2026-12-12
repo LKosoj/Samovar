@@ -75,6 +75,8 @@ using ProgramType = char;
 
 // --- Состояние процесса, разделяемое обеими проверяемыми зонами ---
 static int16_t SamovarStatusInt = 0;
+static constexpr int SAMOVAR_NBK_MODE = 4;
+static int Samovar_Mode = SAMOVAR_NBK_MODE;
 static int16_t startval = 0;
 static constexpr int16_t SAMOVAR_STATUS_NBK = 4000;          // Samovar.h
 static constexpr int16_t SAMOVAR_STARTVAL_NBK_RUNNING = 4001; // Samovar.h
@@ -258,6 +260,19 @@ static void test_voltage_unlocked() {
 }
 
 // === Часть 3: tick_apply_pending_pnbk ===
+static void test_pnbk_rejects_foreign_mode() {
+  for (int mode : {1, 2}) {
+    Samovar_Mode = mode;
+    PowerOn = true;
+    pending_pnbk_flag = true;
+    pending_pnbk_value = {CONTROL_NBK_ABSOLUTE, 500};
+    setSpeedCalls = 0;
+    tick_apply_pending_pnbk();
+    check(setSpeedCalls == 0 && !pending_pnbk_flag, "foreign mode: pump unchanged and command cleared");
+  }
+  Samovar_Mode = SAMOVAR_NBK_MODE;
+}
+
 static void test_pnbk_locked_on_optimization() {
   reset_status(SAMOVAR_STATUS_NBK, SAMOVAR_STARTVAL_NBK_RUNNING, 'O');
   PowerOn = true;
@@ -441,6 +456,7 @@ int main() {
   test_lock_matrix();
   test_voltage_locked();
   test_voltage_unlocked();
+  test_pnbk_rejects_foreign_mode();
   test_pnbk_locked_on_optimization();
   test_pnbk_locked_on_work();
   test_pnbk_unlocked();
@@ -568,11 +584,19 @@ def mutate_pnbk_rejects_local_pump(nbk_source: str, ino_source: str):
     )
 
 
+def mutate_pnbk_ignore_mode(nbk_source: str, ino_source: str):
+    anchor = "bool pnbkDone = !PowerOn || Samovar_Mode != SAMOVAR_NBK_MODE;"
+    if anchor not in ino_source:
+        raise ValueError("mutation anchor missing: pnbk mode guard")
+    return nbk_source, ino_source.replace(anchor, "bool pnbkDone = !PowerOn;", 1)
+
+
 MUTATIONS = (
     ("lock row-type check disabled", mutate_lock_row_check),
     ("voltage executor ignores lock", mutate_voltage_skip_lock),
     ("nbkopt accepts any row", mutate_nbkopt_accept_any_row),
     ("nbkopt ignores mode", mutate_nbkopt_ignore_mode),
+    ("pnbk ignores mode", mutate_pnbk_ignore_mode),
     ("pnbk ignores canonical speed limit", mutate_pnbk_speed_limit),
     ("pnbk rejects built-in pump", mutate_pnbk_rejects_local_pump),
 )

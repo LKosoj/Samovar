@@ -6,6 +6,8 @@
 #include <BlynkSimpleEsp32.h>
 #include <new>
 
+static inline void report_blynk_refusal(uint8_t virtualPin, const char* reason);
+
 static inline void report_blynk_numeric_error(
     uint8_t virtualPin,
     NumericParseResult result) {
@@ -51,7 +53,9 @@ BLYNK_WRITE(V16) {
     report_blynk_numeric_error(16, result);
     return;
   }
-  set_current_power(value);
+  if (!queue_pending_value(pending_voltage_flag, pending_voltage_value, value)) {
+    report_blynk_refusal(16, "BUSY");
+  }
 }
 #endif
 
@@ -83,7 +87,9 @@ BLYNK_WRITE(V17) {
 
 BLYNK_WRITE(V18) {
   if (mode_switch_in_progress()) return;
-  set_body_temp();
+  if (!queue_samovar_command(SAMOVAR_SETBODYTEMP)) {
+    report_blynk_refusal(18, "BUSY");
+  }
 }
 
 BLYNK_WRITE(V12) {
@@ -614,8 +620,7 @@ volatile uint32_t blynkLastLargePublishAt = 0;
 // + SamSetup.TimeZone uint8_t (3) + "," (1) + SAMOVAR_VERSION "7.00" (4) + "," (1)
 // + resetReason - худшее "deepsleep"/"brownout" (9) + "," (1) + description - лимит
 // WebServer.ino (250) = 293 байта. Буфер 320 - запас над расчётным максимумом (T2-review-1.md
-// рекомендовал минимум 320). Если после этого экранирования "%"->"&#37;"
-// (commit_profile_operation(), Samovar.ino) описание всё равно не влезло - строка
+// рекомендовал минимум 320). Если строка всё равно не влезла, она
 // обрезается по границе UTF-8-символа в blynk_stage_session_start() ниже, с логированием.
 static portMUX_TYPE s_blynkSessionMux = portMUX_INITIALIZER_UNLOCKED;
 static char s_pendingV35Line[320];
@@ -690,8 +695,7 @@ static void blynk_push_pending_log_line(const char* line, uint32_t revision, boo
 // структурно, из SysTicker (mode_dispatch_alarm -> ... -> menu_samovar_start, сейчас
 // недостижимо без COLUMN_WETTING).
 // Буфер посчитан на честный худший случай description (см. комментарий у s_pendingV35Line),
-// но экранирование "%"->"&#37;" может раздуть описание сверх этого расчёта - в отличие от
-// V34 (где переполнение означает мусор в служебных полях), здесь последнее поле - вся
+// в отличие от V34 (где переполнение означает мусор в служебных полях), здесь последнее поле - вся
 // строка сразу, поэтому режем её по границе UTF-8-символа (не разрывая многобайтовый
 // символ), а не отбрасываем целиком, и логируем сам факт обрезания одной строкой.
 void blynk_stage_session_start(const String& line) {

@@ -34,7 +34,7 @@ BROWSER_TEST = r'''async page => {
       ...defaults,
       version:index ? "bootstrap-two" : "bootstrap-one",
       powerUnit:index ? "P" : "V",
-      description:index ? "Второе описание" : "Первое описание",
+      description:index ? "a".repeat(249) + "%" : "40% и &#37;",
       luaButtonList:index ? "second|Вторая Lua" : "first|Первая Lua",
       i2cStepperVisible:!!index,
       i2cPumpVisible:!index,
@@ -65,7 +65,7 @@ BROWSER_TEST = r'''async page => {
       heap:200000,rssi:-50,fr_bt:300000,UseBBuzzer:false,PauseOn:0,PrgType:"",Status:"Готов",
       Lstatus:"",TimeRemaining:0,TotalTime:0,alc:0,stm_alc:0,ISspd:0,wp_spd:0,
       i2c_pump_present:0,i2c_pump_running:0,i2c_pump_remaining_ml:0,i2c_pump_speed:0,
-      PowerOn:0,heaterAlarmLatched:0,heaterAlarmReason:"",latestMessageSequence:0,
+      sessionId:0,PowerOn:0,heaterAlarmLatched:0,heaterAlarmReason:"",latestMessageSequence:0,
       BeerBrewOrder:"allinone"
     })});
   });
@@ -75,8 +75,8 @@ BROWSER_TEST = r'''async page => {
     plan = {...nextPlan, page:pageName};
     await page.goto(baseUrl + "/" + pageName, {waitUntil:"load"});
     if (plan.kind === "error") {
-      await page.waitForFunction(() => document.getElementById("request_error").style.display !== "none");
-      expect(await page.locator("body").evaluate(node => node.inert),
+      await page.locator("#request_error").waitFor({state:"visible"});
+      expect(await page.locator("#power").isDisabled(),
         pageName + " did not lock after bootstrap error");
       expect(requests.filter(item => item === "ajax").length === ajaxBefore,
         pageName + " started telemetry after bootstrap error");
@@ -90,7 +90,7 @@ BROWSER_TEST = r'''async page => {
       : (plan.index ? "B;500;0.5;2;0;100\n" : "H;100;0.1;1;0;120\n");
     expect(await page.locator("#WProgram").inputValue() === expectedProgram,
       pageName + " bootstrap program was not applied");
-    expect(await page.locator("#Descr").inputValue() === (plan.index ? "Второе описание" : "Первое описание"),
+    expect(await page.locator("#Descr").inputValue() === (plan.index ? "a".repeat(249) + "%" : "40% и &#37;"),
       pageName + " bootstrap description was not applied");
     expect(await page.locator('input[type="button"][value="' + (plan.index ? "Вторая Lua" : "Первая Lua") + '"]').count() === 1,
       pageName + " bootstrap Lua button was not applied");

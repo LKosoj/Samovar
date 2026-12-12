@@ -7,6 +7,15 @@
   ".toFixed(1).replace('.', ',')": ".toFixed(1)"
  },
  "segments": {
+  "Простой": "Idle",
+  "Выполнение строки": "Running line",
+  "Стабилизация": "Stabilizing",
+  "Ожидание оператора": "Waiting for operator",
+  "Ожидание привода": "Waiting for actuator",
+  "Защитное ожидание": "Safety wait",
+  "Этап неизвестен": "Stage unknown",
+  "Отбор голов": "Heads collection",
+  "Следующая строка": "Next line",
   "Превышено время ожидания ответа": "Timed out waiting for a response",
   "Превышено время ожидания данных пивоварения": "Timed out while loading brewing data",
   "Отключить звук": "Mute alarm",
@@ -368,7 +377,6 @@
   "Текущее время": "Current time",
   "Время работы": "Run time",
   "Т в царге": "Column T",
-  "температур": "temperatures",
   "Т воды": "Water T",
   "Т в кубе": "Boiler T",
   "Т в ТСА": "ACP T",
@@ -633,8 +641,6 @@
   "Программа не принята": "Program not accepted",
   "Файл настроек повреждён или не в формате": "The settings file is corrupted or not valid",
   "Файл не в формате настроек Самовара (ожидался JSON-объект": "The file is not in Samovar settings format (a JSON object was expected",
-  "Настройки загружены в форму, но есть ошибки": "Settings loaded into the form, but there are errors",
-  "Настройки загружены в форму, нажмите «Сохранить», чтобы применить": "Settings loaded into the form, click «Save» to apply",
   "Не удалось прочитать файл настроек": "Failed to read the settings file",
   "Настройки не сохранены. Проверьте поля": "Settings not saved. Check the fields",
   "Настройки сохранены, но новые изменения формы ещё не сохранены": "Settings saved, but the new form changes are not saved yet",
@@ -1581,6 +1587,17 @@
   "ПИД-регулятор меняет нагрев, чтобы удерживать заданную температуру. Сначала используйте автонастройку в режиме Пиво. При ручной настройке меняйте один коэффициент за раз и следите за температурой на графике": "The PID controller changes heating to maintain the set temperature. First use autotune in Brewing mode. When tuning manually, change one coefficient at a time and watch the temperature on the graph",
   "реакция на отклонение от заданной температуры. Слишком мало — медленный нагрев; слишком много — превышение температуры и колебания": "response to deviation from the set temperature. Too little means slow heating; too much causes overshoot and oscillation",
   "устранение длительного недогрева. Слишком большое значение вызывает превышение температуры и медленные колебания": "eliminating prolonged underheating. Too large a value causes overshoot and slow oscillations",
-  "торможение нагрева при быстром росте температуры. Слишком большое значение усиливает реакцию на шум датчика": "slowing heating when the temperature rises quickly. Too large a value amplifies the response to sensor noise"
+  "торможение нагрева при быстром росте температуры. Слишком большое значение усиливает реакцию на шум датчика": "slowing heating when the temperature rises quickly. Too large a value amplifies the response to sensor noise",
+  "Загружено": "Loaded",
+  "Изменено": "Changed",
+  "Отсутствует в файле": "Missing from file",
+  "Пропущено": "Skipped",
+  "Ошибки": "Errors",
+  "Нажмите «Сохранить», чтобы применить": "Press Save to apply",
+  "Возраст данных": "Data age",
+  "Достоверных данных ещё нет": "No reliable data yet",
+  "старый номер или неверный адрес": "old number or invalid address",
+  "датчик не найден": "sensor not found",
+  "недопустимое значение": "invalid value"
  }
 }

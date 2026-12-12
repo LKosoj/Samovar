@@ -58,6 +58,13 @@ static volatile int16_t startval = SAMOVAR_STARTVAL_BEER_START;
 static volatile bool PowerOn = false;
 
 void SendMsg(const String&, MESSAGE_TYPE) {}
+static uint8_t beerSkipConfirmProgramNum = 0xFF;
+static unsigned long beerSkipConfirmDeadlineMs = 0;
+static uint32_t nowMs = 0;
+static uint32_t millis() { return nowMs; }
+enum { UI_WAIT_BEER_SKIP_COOL_CONFIRM, RUNTIME_PAIR_RESUMED };
+static int endedConfirm = 0;
+void runtime_pair_end(int, int, const char* text, MESSAGE_TYPE) { if (text && *text) ++endedConfirm; }
 
 static int cancelProcessStartCalls = 0;
 static std::string lastCancelMessage;
@@ -173,6 +180,7 @@ static void reset_fixture() {
   runBeerProgramCalls = 0;
   beerFinishPending = false;
   beerFinishCalls = 0;
+  beerSkipConfirmProgramNum = 0xFF; beerSkipConfirmDeadlineMs = 0; nowMs = 0; endedConfirm = 0;
 }
 
 // [P2 п.4] Защёлка безопасности нагрева взведена: старт должен быть отменён
@@ -248,6 +256,14 @@ static void test_finish_pending_retries_before_normal_start() {
 }
 
 int main() {
+  for (uint32_t deadline : {10000U, 25000U}) {
+    reset_fixture(); startval = 42; PowerOn = true;
+    beerSkipConfirmProgramNum = 1; beerSkipConfirmDeadlineMs = deadline;
+    nowMs = deadline - 1; beer_proc();
+    check(beerSkipConfirmProgramNum == 1 && endedConfirm == 0, "до срока подтверждение должно сохраняться");
+    nowMs = deadline; beer_proc();
+    check(beerSkipConfirmProgramNum == 0xFF && endedConfirm == 1, "по истечении срока ожидание и событие должны завершиться");
+  }
   test_safety_latch_blocks_start_before_reset_and_create_data();
   test_power_on_failure_cancels_start_with_message();
   test_no_latch_and_power_success_starts_program();
@@ -307,7 +323,14 @@ def main() -> int:
         print(f"FAIL: {error}", file=sys.stderr)
         return 1
 
-    return compile_and_run(harness, "beer.h")
+    if compile_and_run(harness, "beer.h") != 0:
+        return 1
+    old = "(int32_t)(millis() - beerSkipConfirmDeadlineMs) >= 0"
+    mutant = harness.replace(old, "(int32_t)(millis() - beerSkipConfirmDeadlineMs) > 0", 1)
+    if mutant == harness or compile_and_run(mutant, "expiry mutation") == 0:
+        print("FAIL: expiry mutation survived", file=sys.stderr)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

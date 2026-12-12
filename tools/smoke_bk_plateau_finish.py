@@ -150,6 +150,22 @@ int main() {
   fakeMillis = 100UL * 60000UL;
   check(!dist_plateau_finish_due(), "avgTemp <= 90 должно держать хелпер выключенным");
 
+  for (float below : {90.0f, 89.75f}) {
+    reset_all();
+    SamSetup.DistTimeF = N;
+    TankSensor.avgTemp = 90.0625f;
+    fakeMillis = 1000;
+    dist_plateau_finish_due();
+    fakeMillis += 60000;
+    TankSensor.avgTemp = below;
+    check(!dist_plateau_finish_due(), "падение до 90 или ниже должно сбросить отсчёт");
+    fakeMillis += N * 60000UL;
+    TankSensor.avgTemp = 90.0625f;
+    check(!dist_plateau_finish_due(), "после возврата выше 90 нужен новый полный интервал");
+    fakeMillis += N * 60000UL + 1;
+    check(dist_plateau_finish_due(), "после возврата полный интервал должен завершаться");
+  }
+
   reset_all();
   SamSetup.DistTimeF = N;
   TankSensor.avgTemp = 92.0f;
@@ -210,6 +226,14 @@ def main() -> int:
     result = compile_and_run(harness)
     if result != 0:
         return result
+
+    mutant_reset = harness.replace("    d_s_temp_finish = 0;\n    d_s_time_min = 0;\n", "", 1)
+    if mutant_reset == harness:
+        print("FAIL: не удалось построить мутацию сброса плато", file=sys.stderr)
+        return 1
+    if compile_and_run(mutant_reset, name="bk_plateau_reset_mutant") == 0:
+        print("FAIL: тест не обнаружил отсутствие сброса после падения температуры", file=sys.stderr)
+        return 1
 
     # Мутация: убрать PowerOn из верхнего гейта - сценарий 4 (часть про PowerOn)
     # должен упасть, т.к. хелпер сработает и при выключенном нагреве.

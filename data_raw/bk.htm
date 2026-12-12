@@ -68,7 +68,7 @@
           document.getElementById('WFtotalMl').innerHTML = (myObj.WFtotalMl / 1000).toFixed(2);
           document.getElementById('WFflowRate').innerHTML = myObj.WFflowRate;
 
-          var dt = myObj.PipeTemp - myObj.SteamTemp;
+          var dt = myObj.SteamTemp - myObj.PipeTemp;
           document.getElementById('DeltaTemp').innerHTML = dt.toFixed(3);
 
           if (myObj.WFflowRate === undefined) {

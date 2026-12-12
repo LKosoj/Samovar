@@ -245,12 +245,6 @@ inline bool copy_start_session_description(String& description, TickType_t timeo
   description.replace("\r\n", "; ");
   description.replace("\n", "; ");
   description.replace("\r", "; ");
-  // SessionDescription хранится с "%"->"&#37;" (экранирование для веб-интерфейса,
-  // см. commit_profile_operation() в Samovar.ino). В облако (V35 -> LOG.DESCRIPTION)
-  // должен уйти исходный текст - раскодируем обратно. Известное ограничение: текст
-  // "&#37;", введённый пользователем буквально, тоже станет "%" (осознанно принято,
-  // обратимое экранирование через "&" усложнило бы веб-отображение).
-  description.replace("&#37;", "%");
   // Запятую не экранируем: единственный потребитель этой строки - V35, сервер
   // (SamovarLogDao.parseSessionStart) разбирает payload как split(",", 7) - лимит
   // в 7 полей оставляет любые запятые внутри description нетронутыми, в последнем поле.

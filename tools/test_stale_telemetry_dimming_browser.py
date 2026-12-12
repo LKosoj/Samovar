@@ -83,8 +83,16 @@ BROWSER_TEST = r'''async page => {
 
   const fixtureOn = __FIXTURE_ON__;
   const fixtureRecovered = __FIXTURE_RECOVERED__;
-  let phase = 'online';
+  let phase = 'starting';
+  const invalid = {...fixtureOn};
+  fixtureRecovered.latestMessageSequence = 1;
+  fixtureRecovered.events = [{messageSequence:1, Msg:'Тревога после обрыва', msglvl:0}];
+  delete invalid.latestMessageSequence;
+  let releaseFirst;
+  const firstAllowed = new Promise(resolve => { releaseFirst = resolve; });
   await page.route('**/ajax*', async route => {
+    if (phase === 'starting') await firstAllowed;
+    if (phase === 'invalid') return route.fulfill({json: invalid});
     if (phase === 'offline') {
       await route.abort('failed');
       return;
@@ -96,7 +104,17 @@ BROWSER_TEST = r'''async page => {
     });
   });
 
-  await page.goto(baseUrl + '/index.htm', { waitUntil: 'load' });
+  await Promise.all([
+    page.waitForRequest('**/ajax*', {timeout: 60000}),
+    page.goto(baseUrl + '/index.htm', { waitUntil: 'load' })
+  ]);
+  const waiting = await page.evaluate(() => {
+    try { SamovarApp.sendCommand('power=1'); } catch { return document.body.inert; }
+    return false;
+  });
+  phase = 'online';
+  releaseFirst();
+  if (!waiting) throw new Error('Controls must be locked before the first valid reading');
   await page.waitForFunction(() => {
     const status = document.getElementById('Status');
     return status && status.textContent === 'Готов';
@@ -116,11 +134,7 @@ BROWSER_TEST = r'''async page => {
     throw new Error('expected power button to show heating ON label while online, got ' + JSON.stringify(before.powerLabel));
   }
 
-  // --- (b) обрыв связи через реальный /ajax (не через SamovarApp.setConnectionError()
-  // напрямую) - offlineThreshold=3 в index.htm означает 4 подряд неудачных опроса
-  // (offlineCounter 0->1->2->3, 4-й уже не проходит "< threshold") плюс technical
-  // 100ms задержка внутри самого setConnectionError() до применения приглушения.
-  // Опрос идёт раз в 2с (startPollLoop), так что ждём щедро.
+  // При обрыве связи время с последнего достоверного ответа продолжает расти.
   phase = 'offline';
   await page.waitForFunction(() => document.documentElement.classList.contains('connection-lost') && document.body.inert === true, null, { timeout: 25000 });
 
@@ -195,20 +209,37 @@ BROWSER_TEST = r'''async page => {
     throw new Error('power button must reflect the fresh (recovered) heating-OFF state, got ' + JSON.stringify(after.powerLabel));
   }
 
+  if (!(await page.locator('#messages').textContent()).includes('Тревога после обрыва')) {
+    throw new Error('First event after reconnect was lost');
+  }
   if (await dialog.isVisible()) throw new Error('connection dialog must close after reconnect');
 
-  // Повторный обрыв: кнопка снова доступна, работает и с клавиатуры.
-  phase = 'offline';
+  // Ответы приходят, но не проходят проверку. На экране остаётся последнее
+  // подтверждённое состояние, повторы ошибки не вытесняют другие сообщения.
+  await page.waitForFunction(() => /[0-9]/.test(document.getElementById('telemetryAgeLive')?.textContent));
+  phase = 'invalid';
   await page.waitForFunction(() => document.getElementById('connectionLostDialog').open, null, { timeout: 25000 });
   if (!(await page.evaluate(() => window.__alarmPlaying)) || !(await mute.isEnabled())) {
     throw new Error('second disconnect must sound again and enable mute');
   }
+  const repeats = await page.locator('#messages > div').filter({hasText:'Ошибка обновления интерфейса'}).allTextContents();
+  if (repeats.length !== 1 || !/×[2-9]/.test(repeats[0])) {
+    throw new Error('Expected one counted update error, got ' + JSON.stringify(repeats));
+  }
+  const age = await page.locator('#telemetryAge').textContent();
+  if (!(parseInt(age.match(/\d+/)?.[0], 10) >= 6)) throw new Error('Incorrect age of stale data: ' + age);
+  if (!(await page.evaluate(() => document.body.inert && document.getElementById('power').value === 'Включить нагрев'))) {
+    throw new Error('Invalid responses changed the last confirmed state or left controls active');
+  }
+  await page.waitForFunction(previous => document.getElementById('telemetryAge').textContent !== previous, age);
   await mute.focus();
   await page.keyboard.press('Enter');
   if (await page.evaluate(() => window.__alarmPlaying)) {
     throw new Error('keyboard mute must stop connection alarm');
   }
 
+  phase = 'online';
+  await page.waitForFunction(() => !document.body.inert && document.getElementById('power').value === 'Выключить нагрев');
   if (errors.length > 0) throw new Error(errors.join('\n'));
   return { before, during, after };
 }'''
