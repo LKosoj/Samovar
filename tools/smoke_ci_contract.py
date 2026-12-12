@@ -378,6 +378,12 @@ class StaticAnalysisRunnerTests(unittest.TestCase):
 
 
 class WorkflowContractTests(unittest.TestCase):
+    def test_analysis_and_browser_use_supported_ubuntu(self) -> None:
+        workflow = yaml.safe_load((ROOT / ".github/workflows/firmware-ci.yml").read_text(encoding="utf-8"))
+        for job in ("static-analysis", "static-analysis-force", "browser-ui"):
+            with self.subTest(job=job):
+                self.assertEqual(workflow["jobs"][job]["runs-on"], "ubuntu-24.04")
+
     def test_codeql_uses_node24_checkout(self) -> None:
         with (ROOT / ".github" / "workflows" / "codeql.yml").open(encoding="utf-8") as stream:
             workflow = yaml.safe_load(stream)
@@ -528,6 +534,10 @@ class BrowserTestRunnerTests(unittest.TestCase):
         # тест должен покраснеть, а не молча перестать его запускать.
         expected = {
             "test_accessibility_ui_browser.py",
+            "test_audit_mobile_layout_browser.py",
+            "test_device_setup_browser.py",
+            "test_setup_backup_browser.py",
+            "test_water_volume_ui_browser.py",
             # 02.09.2026: пакет "Пиво" - кнопка паузы на beer.htm и импорт рецепта brewxml.htm.
             # 01.10.2026: перевод программ пива из формата 6.x на beer.htm.
             "test_beer_legacy_program_browser.py",

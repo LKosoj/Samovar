@@ -32,6 +32,7 @@ bool log_file_lock(int) {
 void log_file_unlock(bool) { check(fileLocked, "unlock must own file lock"); fileLocked = false; }
 bool mode_switch_in_progress() { return switchingMode; }
 struct PendingCommandLockGuard {
+  explicit PendingCommandLockGuard(int = 50) {}
   explicit operator bool() const { return pendingAvailable; }
 };
 String getValue(const String& input, char delimiter, int index) {

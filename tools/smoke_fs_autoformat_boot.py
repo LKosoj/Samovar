@@ -380,10 +380,24 @@ if web_init_body:
         "fsInitResult" not in web_init_body,
         "WebServerInit must not gate on fsInitResult anymore: web server always starts",
     )
-    compact_web = re.sub(r"\s+", " ", web_init_body).strip()
+    before_registration = web_init_body.split("FS_register_web_handlers();", 1)[0]
+    # Ignore braces in string literals and comments when checking nesting depth.
+    structural_prefix = re.sub(r"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'", '""',
+                               strip_cpp_comments(before_registration))
+    depth = 0
+    top_level = []
+    for char in structural_prefix:
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+        elif depth == 0:
+            top_level.append(char)
     require(
-        compact_web.startswith("FS_register_web_handlers();"),
-        "WebServerInit must register FS handlers unconditionally as its first action",
+        web_init_body.count("FS_register_web_handlers();") == 1
+        and depth == 0
+        and re.search(r"\b(return|if)\b", "".join(top_level)) is None,
+        "WebServerInit must register FS handlers once, unconditionally",
     )
     ordered(
         web_init_body,

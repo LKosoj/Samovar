@@ -120,7 +120,7 @@ function loadApp(fetchImpl) {
   const elements = {};
   const store = {};
   const env = {
-    window: {},
+    window: { addEventListener: function () {} },
     // sendCommand пишет сообщение в ленту, а та - в историю; без хранилища падает разбор.
     localStorage: {
       getItem: function (k) {

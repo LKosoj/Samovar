@@ -80,7 +80,7 @@ function makeElement() {
 function freshEnv() {
   const elements = {};
   const env = {
-    window: {},
+    window: { addEventListener: function () {} },
     document: {
       getElementById: function (id) {
         if (!elements[id]) elements[id] = makeElement();
