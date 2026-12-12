@@ -35,6 +35,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_web_assets import resolve_includes
+from test_numeric_input_ui_browser import UI_BOOTSTRAP_FIXTURE
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data_raw"
@@ -121,10 +122,11 @@ BROWSER_TEST = r'''async page => {
     status: 200, contentType: "application/json",
     body: JSON.stringify({ operationId: 1, state: "succeeded", error: "none" })
   }));
+  await page.route("**/sensor-temperatures*", route => route.fulfill({
+    status: 200, contentType: "application/json", body: JSON.stringify({ pending: false, sensors: [] })
+  }));
   await page.route("**/ui-bootstrap", route => route.fulfill({
-    status: 200, contentType: "application/json", body: JSON.stringify({
-      i2cSteppers: [{ address: 2, present: true }]
-    })
+    status: 200, contentType: "application/json", body: JSON.stringify(__UI_BOOTSTRAP_FIXTURE__)
   }));
   await page.route("**/i2cstepper?address=2", route => route.fulfill({
     status: 200, contentType: "application/json", body: JSON.stringify(i2cStepperResponse)
@@ -329,7 +331,7 @@ def main():
 
             run_cli(cli, session, open_args, temp_dir, 30)
             base_url = f"http://127.0.0.1:{server.server_port}"
-            browser_test = BROWSER_TEST.replace("__BASE_URL__", json.dumps(base_url))
+            browser_test = BROWSER_TEST.replace("__BASE_URL__", json.dumps(base_url)).replace("__UI_BOOTSTRAP_FIXTURE__", json.dumps(UI_BOOTSTRAP_FIXTURE))
             run_cli(cli, session, ["run-code", browser_test], temp_dir, 180)
     except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
         primary_error = str(error)
