@@ -381,22 +381,17 @@ if web_init_body:
         "WebServerInit must not gate on fsInitResult anymore: web server always starts",
     )
     before_registration = web_init_body.split("FS_register_web_handlers();", 1)[0]
-    # Ignore braces in string literals and comments when checking nesting depth.
-    structural_prefix = re.sub(r"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'", '""',
-                               strip_cpp_comments(before_registration))
-    depth = 0
-    top_level = []
-    for char in structural_prefix:
-        if char == "{":
-            depth += 1
-        elif char == "}":
-            depth -= 1
-        elif depth == 0:
-            top_level.append(char)
+    # До регистрации файлов допустимы только другие обработчики server.on.
+    # Возврат внутри обработчика завершает запрос, а не WebServerInit.
+    prefix = re.sub(r"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'", '""',
+                    before_registration).strip()
+    while prefix.startswith("server.on("):
+        _, end = extract_braced_block_after(prefix, "server.on(")
+        if not prefix.startswith(");", end):
+            break
+        prefix = prefix[end + 2:].lstrip()
     require(
-        web_init_body.count("FS_register_web_handlers();") == 1
-        and depth == 0
-        and re.search(r"\b(return|if)\b", "".join(top_level)) is None,
+        web_init_body.count("FS_register_web_handlers();") == 1 and not prefix,
         "WebServerInit must register FS handlers once, unconditionally",
     )
     ordered(
