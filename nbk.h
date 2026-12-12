@@ -614,7 +614,7 @@ float fromPower(float value) { // конвертер из мощности: W =>
   }
 
 bool nbk_stage_sensors_valid(ProgramType wtype) {
-  if (wtype == 'H') {
+  if (wtype == 'H' || wtype == 'S') {
     if (!sensor_valid(SteamSensor) && process_sensor_failed(TR(NBK_MODE_NAME, "НБК"), TR(NBK_SENSOR_VAPOR, "пара"))) return false;
   }
   if (wtype == 'O' || wtype == 'W') {
@@ -1685,6 +1685,8 @@ bool check_nbk_critical_alarms() { //вызывается циклично из 
     request_emergency_stop(TR(NBK_PROGRAM_LINE_EMPTY, "Ошибка программы НБК: пустая строка программы"));
     return true;
   }
+
+  if (currentType == 'S' && !nbk_stage_sensors_valid(currentType)) return true;
 
   if (currentType != 'S') { // если не Ручная настройка
     if (SteamSensor.avgTemp > 98.0) { // если Т пара больше 98

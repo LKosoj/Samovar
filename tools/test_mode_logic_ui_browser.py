@@ -39,7 +39,7 @@ BROWSER_TEST = r'''async page => {
     RowPredictionReason:2,ProcessPredictionReason:2,alc:50,stm_alc:70,ISspd:0,
     wp_spd:0,i2c_pump_present:0,i2c_pump_running:0,i2c_pump_remaining_ml:0,
     i2c_pump_speed:0,PowerOn:1,StepperStepMl:100,
-    heaterAlarmLatched:0,heaterAlarmReason:'',latestMessageSequence:0,
+    sessionId:0,heaterAlarmLatched:0,heaterAlarmReason:'',latestMessageSequence:0,
     BeerBrewOrder:"allinone"
   };
   const i2cStepper = {
@@ -141,6 +141,25 @@ BROWSER_TEST = r'''async page => {
              "index detector trend is not rendered");
       expect(await page.locator("#detector_steam_stability").count() === 0,
              "index must not show steam-stability debug dump on the main screen");
+
+      const readings = await page.evaluate(sample => {
+        return [1, 10, 0].map((invalidTemps, i) => {
+          const data = {...sample, invalidTemps, PauseOn:i < 2,
+            ui:{m:0,p:1,w:i < 2 ? [{q:i ? 3 : 1,co:i ? 1 : 2}] : []}};
+          renderTelemetry(data);
+          SamovarApp.renderScheme(data);
+          return ['#SteamTemp','#PipeTemp','#TankTemp','#DeltaTemp',
+            '.scheme [data-tele="SteamTemp"]','.scheme [data-tele="_delta"]','#ui_details']
+            .map(selector => document.querySelector(selector).textContent);
+        });
+      }, telemetry);
+      expect(readings[0][0].includes('⚠') && readings[0][1] === '77.9' &&
+             readings[0][3].includes('—') && readings[0][4].includes('—') && readings[0][5] === '—',
+             "invalid steam reading must not remain in the sensors, scheme or delta");
+      expect(readings[1][0] === '78.1' && readings[1][1].includes('⚠') && readings[1][2].includes('⚠') &&
+             readings[2][2] === '82.3' && readings[2][5] === '+0.20', "sensor recovery/mask mismatch");
+      expect(readings[0][6].includes('Ручная пауза') && readings[1][6].includes('Автоматическая пауза') &&
+             !readings[2][6].includes('пауза'), "manual and automatic pauses must be distinct");
 
       const details = await page.evaluate(() => {
         SamovarApp.renderUiDetails({ui:{m:1,p:2,r:2,n:3,e:1,es:4,eo:1,ev:90,eu:1,w:[{q:10,co:3}]}});

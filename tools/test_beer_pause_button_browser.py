@@ -81,7 +81,7 @@ BROWSER_TEST = r'''async page => {
     getComputedStyle(document.getElementById("pause")).backgroundColor);
 
   await page.locator("#pause").click();
-  expect(commandPosts.length === 1 && commandPosts[0] === "pause=1",
+  expect(commandPosts.length === 1 && commandPosts[0] === "pause=1&mode=2",
          "click on 'Пауза' did not send action=pause (got: " + JSON.stringify(commandPosts) + ")");
 
   // Сервер сообщил, что ручная пауза пива активна - кнопка обязана переключиться
@@ -113,7 +113,7 @@ BROWSER_TEST = r'''async page => {
   // [C1] Второй клик ("Продолжить") обязан слать ту же команду action=pause -
   // сервер сам решает continue/pause по (PauseOn || beerManualPause).
   await page.locator("#pause").click();
-  expect(commandPosts.length === 2 && commandPosts[1] === "pause=1",
+  expect(commandPosts.length === 2 && commandPosts[1] === "pause=1&mode=2",
          "click on 'Продолжить' did not send action=pause (got: " + JSON.stringify(commandPosts) + ")");
 
   expect(consoleProblems.length === 0,
@@ -134,6 +134,8 @@ def main() -> int:
         temp = Path(temp_dir)
         site = temp / "site"
         render_site(site)
+        bootstrap = site / "ui-bootstrap"
+        bootstrap.write_text(json.dumps({**json.loads(bootstrap.read_text()), "mode": 2}))
         handler = functools.partial(QuietHandler, directory=str(site))
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)

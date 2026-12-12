@@ -137,7 +137,7 @@ int main() {
   // Гейтуемые типы: M, P, B, C, F - при активной ручной паузе КАЖДЫЙ должен
   // выключить клапан, насос охлаждения, мешалку и нагрев, и НЕ пройти дальше
   // (afterGateReached остаётся 0 - сработал return внутри if).
-  const char gatedTypes[] = {'M', 'P', 'B', 'C', 'F'};
+  const char gatedTypes[] = {'M', 'P', 'B', 'C', 'F', 'W'};
   for (char t : gatedTypes) {
     reset_fixture();
     beerManualPause = true;
@@ -160,6 +160,11 @@ int main() {
     check(afterGateReached == 1, std::string("РЕГРЕСС: тип '") + t + "' не должен гейтиться ручной паузой");
     check(heaterCalls == 0 && mixerCalls == 0, std::string("тип '") + t + "' не должен трогать исполнители из гейта паузы");
   }
+
+  reset_fixture(); beerManualPause = true; run_gate('W');
+  beerManualPause = false; run_gate('W');
+  check(afterGateReached == 1 && mixerCalls == 1,
+        "W после снятия паузы должен снова проходить к управлению мешалкой и насосом");
 
   // Контроль: без активной паузы гейт для гейтуемого типа не срабатывает.
   reset_fixture();
@@ -245,7 +250,12 @@ def main() -> int:
         print("FAIL: мутация (снятие гейта с 'C') пережила тест", file=sys.stderr)
         sys.stderr.write(output)
         return 1
-    print("Beer manual pause gate mutation ('C' ungated) was rejected as expected")
+    mutant = harness.replace(" || currentType == 'W'", "", 1)
+    code, output = compile_and_run(mutant)
+    if code == 0 or "тип 'W' должен был остановиться" not in output:
+        print("FAIL: мутация паузы W не выявлена содержательной проверкой", file=sys.stderr)
+        return 1
+    print("Beer manual pause gate mutations ('C' and 'W' ungated) were rejected as expected")
     return 0
 
 

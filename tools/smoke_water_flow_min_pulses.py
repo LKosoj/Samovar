@@ -23,6 +23,7 @@ HARNESS_TEMPLATE = r'''
 static bool demandWaterFlow = true;
 inline bool mode_water_flow_demanded() { return demandWaterFlow; }
 
+static double waterFlowPulseRemainder = 0;
 static volatile float WFflowRate = 0;
 static volatile unsigned int WFflowMilliLitres = 0;
 static volatile unsigned long WFtotalMilliLitres = 0;
@@ -53,6 +54,23 @@ static int run_row(const uint16_t* pulses, int count) {
 
 int main() {
   demandWaterFlow = true;
+  unsigned long oldTime = fakeMillis;
+  for (unsigned interval : {500, 1000, 2000}) {
+    unsigned long before = WFtotalMilliLitres;
+    for (unsigned ms = 0; ms < 60000; ms += interval) {
+      fakeMillis += interval;
+      tick_update_water_flow(98 * interval / 1000, oldTime);
+    }
+    check(WFtotalMilliLitres - before == 1000, "one minute at 1 L/min must add 1000 ml at any interval");
+    check(WFflowRate == 1, "flow rate must be independent of sampling interval");
+  }
+  fakeMillis += 3000;
+  tick_update_water_flow(588, oldTime);
+  check(WFflowRate == 2 && WFtotalMilliLitres == 3100, "three seconds at 2 L/min must add 100 ml");
+  fakeMillis += 1000;
+  tick_update_water_flow(0, oldTime);
+  check(WFflowRate == 0 && WFtotalMilliLitres == 3100, "no pulses must add no volume");
+
 
   {
     uint16_t row[] = {0, 0, 0};
@@ -152,6 +170,31 @@ def main() -> int:
 
     code, _ = compile_and_run(build_harness(body, threshold))
     if code != 0:
+        return 1
+
+    # Дробный коэффициент и сброс остатка: последующие семь импульсов не
+    # должны получить дробную часть, оставшуюся до сброса.
+    fractional = build_harness(body, threshold).replace("#define WF_CALIBRATION 98", "#define WF_CALIBRATION 98.5")
+    start = fractional.index("int main() {")
+    fractional = fractional[:start] + r'''
+int main() {
+  unsigned long oldTime = fakeMillis;
+  for (int i = 0; i < 10; ++i) { fakeMillis += 1000; tick_update_water_flow(591, oldTime); }
+  check(WFtotalMilliLitres == 1000, "fractional calibration must count one litre");
+  fakeMillis += 1000; tick_update_water_flow(7, oldTime);
+  WFtotalMilliLitres = 0; waterFlowPulseRemainder = 0;
+  fakeMillis += 1000; tick_update_water_flow(7, oldTime);
+  check(WFtotalMilliLitres == 1, "reset must clear the fractional remainder");
+  uint16_t row[] = {7};
+  check(run_row(row, 1) == 0, "accepted pulse row");
+  return failures ? 1 : 0;
+}
+'''
+    code, _ = compile_and_run(fractional)
+    if code != 0:
+        return 1
+    if "WFtotalMilliLitres = 0;\n#ifdef USE_WATERSENSOR\n  waterFlowPulseRemainder = 0;" not in samovar:
+        print("FAIL: сброс объёма должен очищать дробный остаток", file=sys.stderr)
         return 1
 
     mutant_body = body.replace("WATER_FLOW_MIN_PULSES", "3", 1)

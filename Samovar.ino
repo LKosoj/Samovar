@@ -1241,10 +1241,16 @@ static void tick_update_withdrawal_progress(ProgramType tickerProgramType) {
 }
 
 #ifdef USE_WATERSENSOR
+static double waterFlowPulseRemainder = 0;
+
 static void tick_update_water_flow(uint16_t waterPulses, unsigned long &oldTime) {
   if (waterPulses < WATER_FLOW_MIN_PULSES) waterPulses = 0;
   WFflowRate = ((1000.0 / (millis() - oldTime)) * waterPulses) / WF_CALIBRATION;
-  WFflowMilliLitres = WFflowRate * 100 / 6;
+  // F = WF_CALIBRATION * л/мин. Остаток сохраняем в тысячных долях импульса.
+  const double pulsesPerLitre = 60.0 * WF_CALIBRATION;
+  waterFlowPulseRemainder += waterPulses * 1000UL;
+  WFflowMilliLitres = waterFlowPulseRemainder / pulsesPerLitre;
+  waterFlowPulseRemainder -= WFflowMilliLitres * pulsesPerLitre;
   WFtotalMilliLitres += WFflowMilliLitres;
 
   if (mode_water_flow_demanded() && waterPulses == 0) {
@@ -1261,12 +1267,14 @@ static void tick_report_sensor_errors() {
   // ErrCount копится всегда ([П17] в DS_getvalue). В ленту — только при нагреве:
   // в простое неподключённые датчики дают 0.0°C и не должны забивать журнал.
   // Lua мог поднять канал нагрева мимо PowerOn — тогда пишем так же, как при PowerOn.
-  if (!PowerOn && !lua_heater_channel_raised()) return;
-
+  static int lastReportedCount[DS_SENSOR_COUNT] = {};
   for (uint8_t i = 0; i < DS_SENSOR_COUNT; i++) {
+    const int count = sensorList[i]->ErrCount;
+    if (count <= 10 || count < lastReportedCount[i]) lastReportedCount[i] = 0;
+    if (!PowerOn && !lua_heater_channel_raised()) continue;
     if (!sensor_configured(*sensorList[i])) continue;
-    if (sensorList[i]->ErrCount > 10) {
-      sensorList[i]->ErrCount = -110;
+    if (count > 10 && (lastReportedCount[i] == 0 || count - lastReportedCount[i] >= 121)) {
+      lastReportedCount[i] = count;
       SendMsg(kSensorSetupFields[i].errorMessage, ALARM_MSG);
     }
   }
@@ -3008,6 +3016,9 @@ static void setup_wifi_stack_defaults() {
   stepper.disable();
 
   WFtotalMilliLitres = 0;
+#ifdef USE_WATERSENSOR
+  waterFlowPulseRemainder = 0;
+#endif
 }
 
 static void setup_stepper_timer_and_pwm() {
@@ -4462,22 +4473,22 @@ void loop() {
         mode_apply_power_on_command(commandMsg.command);
         break;
       case SAMOVAR_BEER_NEXT:
-        run_beer_program(ProgramNum + 1);
+        if (PowerOn && Samovar_Mode == SAMOVAR_BEER_MODE && !beerFinishPending && ProgramNum < ProgramLen) run_beer_program(ProgramNum + 1);
         break;
       case SAMOVAR_CHEESE:
         mode_apply_power_on_command(commandMsg.command);
         break;
       case SAMOVAR_CHEESE_NEXT:
-        run_cheese_program(ProgramNum + 1);
+        if (PowerOn && Samovar_Mode == SAMOVAR_CHEESE_MODE && !cheeseFinishPending && ProgramNum < ProgramLen) run_cheese_program(ProgramNum + 1);
         break;
       case SAMOVAR_DIST_NEXT:
-        run_dist_program(ProgramNum + 1);
+        if (PowerOn && Samovar_Mode == SAMOVAR_DISTILLATION_MODE && ProgramNum < ProgramLen) run_dist_program(ProgramNum + 1);
         break;
       case SAMOVAR_BK:
         mode_apply_power_on_command(commandMsg.command);
         break;
       case SAMOVAR_BK_NEXT:
-        if (!bk_work_power_pending) run_bk_program(ProgramNum + 1);
+        if (PowerOn && Samovar_Mode == SAMOVAR_BK_MODE && ProgramNum < ProgramLen && !bk_work_power_pending) run_bk_program(ProgramNum + 1);
         break;
       case SAMOVAR_NBK:
 #ifdef SAMOVAR_USE_POWER
@@ -4487,7 +4498,7 @@ void loop() {
 #endif
         break;
       case SAMOVAR_NBK_NEXT:
-        run_nbk_program(ProgramNum + 1, true);
+        if (PowerOn && Samovar_Mode == SAMOVAR_NBK_MODE && ProgramNum < ProgramLen) run_nbk_program(ProgramNum + 1, true);
         break;
       case SAMOVAR_SELF_TEST:
         start_self_test();
@@ -5268,6 +5279,7 @@ struct AjaxTelemetrySnapshot {
   float waterTemp;
   float tankTemp;
   float acpTemp;
+  uint8_t invalidTemps;
   float cheesePh;
   uint32_t cheeseWorkSeconds;
   uint32_t cheeseTimeoutRemainingSeconds;
@@ -5405,6 +5417,9 @@ static RuntimeAjaxSnapshotResult captureAjaxTelemetrySnapshot(
   snapshot.waterTemp = WaterSensor.avgTemp;
   snapshot.tankTemp = TankSensor.avgTemp;
   snapshot.acpTemp = ACPSensor.avgTemp;
+  snapshot.invalidTemps = (!sensor_valid(SteamSensor) ? 1 : 0) |
+      (!sensor_valid(PipeSensor) ? 2 : 0) | (!sensor_valid(WaterSensor) ? 4 : 0) |
+      (!sensor_valid(TankSensor) ? 8 : 0) | (!sensor_valid(ACPSensor) ? 16 : 0);
   snapshot.cheesePhRaw = cheese_ph_raw();
   snapshot.cheesePh = cheese_ph_value();
   snapshot.cheesePhValid = cheese_ph_valid();
@@ -5549,6 +5564,7 @@ static void writeAjaxTelemetryFields(
   jsonFieldFloat(out, first, "start_pressure", snapshot.startPressure, 3);
   jsonFieldString(out, first, "crnt_tm", snapshot.crt);
   jsonFieldString(out, first, "stm", snapshot.uptime);
+  jsonFieldRaw(out, first, "invalidTemps", snapshot.invalidTemps);
   jsonFieldFloat(out, first, "SteamTemp", snapshot.steamTemp, 3);
   jsonFieldFloat(out, first, "PipeTemp", snapshot.pipeTemp, 3);
   jsonFieldFloat(out, first, "WaterTemp", snapshot.waterTemp, 3);

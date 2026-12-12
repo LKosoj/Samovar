@@ -7,6 +7,7 @@
 #include <GyverPID.h>
 
 static ESP32PWM pump_pwm;
+static float pump_requested_duty = 0;
 static GyverPID pump_regulator(6.5, 0.3, 30, 1023);
 
 void init_pump_pwm(uint8_t pin, int freq) {
@@ -27,6 +28,7 @@ ActuatorCommandResult set_pump_pwm(float duty) {
   // (!pump_started && water_pump_speed == 0) не сходится — переключение срывается в
   // принудительное завершение по дедлайну. Выключение (duty == 0) проходит всегда.
   if (duty > 0 && mode_switch_barrier_active) return ACTUATOR_COMMAND_FAILED;
+  pump_requested_duty = duty;
 
   // [П14/A2 п.3] Мягкий пуск не должен зависеть от конкретного числа duty.
   // PWM_START_VALUE*10 и PWM_LOW_VALUE*40 случайно равны 400 (40*10 == 10*40) -

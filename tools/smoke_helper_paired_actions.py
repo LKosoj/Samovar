@@ -51,7 +51,7 @@ HELPERS = [
         "inline bool set_i2c_rele_state(",
         "кэш выбранного устройства меняется только после записи и подтверждённого RELAY",
         [
-            "I2CStepperDevice* device = select_relay_capable_device();",
+            "if (!device) device = select_relay_capable_device();",
             "if (!device) return false;",
             "if (!i2c_stepper_config_begin(*device)) return false;",
             "I2CStepperDevice candidate = *device;",
@@ -91,7 +91,7 @@ def relay_action_errors(body: str) -> list[str]:
         "I2CStepper.h set_i2c_rele_state v3 action",
         body,
         [
-            "I2CStepperDevice* device = select_relay_capable_device();",
+            "if (!device) device = select_relay_capable_device();",
             "if (!device) return false;",
             "if (!i2c_stepper_config_begin(*device)) return false;",
             "I2CStepperDevice candidate = *device;",
@@ -170,7 +170,7 @@ bool i2c_stepper_apply(I2CStepperDevice& candidate) {
       i2c_stepper_send_command(candidate, I2CSTEPPER_V3_CMD_APPLY);
 }
 
-inline bool set_i2c_rele_state(uint8_t relay, bool state) {
+inline bool set_i2c_rele_state(uint8_t relay, bool state, I2CStepperDevice* device = nullptr) {
 @RELAY_BODY@
 }
 

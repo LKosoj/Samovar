@@ -23,7 +23,7 @@ BROWSER_TEST = r'''async page => {
   const consoleProblems = [];
   let plan = {kind: 'success', index: 0, path: '/distiller.htm'};
   const base = (index, path) => ({
-    mode:index ? 4 : 1, version:index ? 'two' : 'one', powerUnit:index ? 'P' : 'V',
+    mode:path === '/nbk.htm' ? 4 : path === '/bk.htm' ? 3 : 1, version:index ? 'two' : 'one', powerUnit:index ? 'P' : 'V',
     program:path === '/nbk.htm' ? (index ? 'H;2;3600' : 'H;1;3500') : path === '/bk.htm' ? (index ? 'T;86;0;0;0' : 'T;85;0;0;0') : (index ? 'T;86;0;0' : 'T;85;0;0'),
     description:index ? 'Второе описание' : 'Первое описание',
     luaButtonList:index ? 'two|Lua two' : 'one|Lua one',

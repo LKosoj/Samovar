@@ -86,6 +86,7 @@ uint32_t millis() { return 0; }
 bool PowerOn = false;
 bool mode_switch_barrier_active = false;
 int16_t Samovar_Mode = 0;
+bool mode_available_in_build(int16_t mode) { return mode != 6; }
 bool reg_online = false;
 uint32_t last_reg_online = 0;
 const char* power_text_ptr = "";
@@ -113,11 +114,21 @@ static void reset_fixture() {
   test_blockedOnStartPending = false;
   test_heaterEnableResult = true;
   PowerOn = false;
+  Samovar_Mode = 0;
   mode_switch_barrier_active = false;
   sentMessages.clear();
 }
 
 int main() {
+  reset_fixture();
+  Samovar_Mode = 6;
+  check(set_power(true, false) == ACTUATOR_COMMAND_FAILED, "недоступный Lua не должен включать нагрев");
+  check(!PowerOn, "недоступный режим не должен менять нагрев");
+  set_power(false, false);
+  check(!PowerOn, "выключение в недоступном режиме должно оставаться возможным");
+  reset_fixture();
+  check(set_power(true, false) == ACTUATOR_COMMAND_APPLIED, "доступный режим должен включаться");
+
   // --- Идущий ON-переход (PowerOn уже false, но фаза ON_WAIT ещё не снята) -
   // раньше НИКАКОГО сообщения не было; теперь обязано быть ровно одно, и оно
   // должно отличаться текстом от всех пяти прежних причин. ---

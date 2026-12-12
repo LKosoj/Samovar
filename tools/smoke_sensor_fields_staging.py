@@ -240,9 +240,9 @@ if report_errors_body:
         "tick_report_sensor_errors stays silent without heat",
         report_errors_body,
         [
-            "if (!PowerOn && !lua_heater_channel_raised()) return;",
+            "if (!PowerOn && !lua_heater_channel_raised()) continue;",
             "if (!sensor_configured(*sensorList[i])) continue;",
-            "if (sensorList[i]->ErrCount > 10)",
+            "if (count > 10",
             "SendMsg(kSensorSetupFields[i].errorMessage, ALARM_MSG);",
         ],
         errors,

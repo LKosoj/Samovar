@@ -5,7 +5,7 @@
 табличная powerOnCommand-команда другого режима) не должна молча перезапускать
 уже активную сессию (program_update_session_active() == true) - раньше она
 форсированно переключала Samovar_Mode/SamovarStatusInt, что рвало текущий
-процесс без предупреждения. Теперь при активной чужой сессии - отказ с
+процесс без предупреждения. Теперь даже в простое для чужого режима следует отказ с
 сообщением, без единой мутации состояния.
 
 п.2 - БК (SAMOVAR_BK_MODE) в таблице mode_registry() имеет startCommand =
@@ -174,10 +174,15 @@ int main() {
     check(sendMsgCalls == 1, "A: должно быть отправлено ровно одно сообщение об отказе");
   }
 
-  // Сценарий B: генерическая ветка, сессии НЕТ -> команда проходит, режим и
-  // статус меняются, isNewSession==true взводит mode_request_heating_start.
+  // Чужой режим нельзя запустить даже в простое.
   reset_fixture();
   Samovar_Mode = SAMOVAR_LUA_MODE;
+  check(!mode_apply_power_on_command(SAMOVAR_BK), "B0: чужой режим в простое должен быть отклонён");
+  check(Samovar_Mode == SAMOVAR_LUA_MODE && changeSamovarModeCalls == 0, "B0: чужой запуск не должен менять режим");
+
+  // Сценарий B: запуск выбранного режима в простое.
+  reset_fixture();
+  Samovar_Mode = SAMOVAR_BK_MODE;
   SamovarStatusInt = SAMOVAR_STATUS_IDLE;
   startval = SAMOVAR_STARTVAL_IDLE;
   PowerOn = false;
@@ -205,6 +210,11 @@ int main() {
     check(menuSamovarStartCalls == 0, "C: menu_samovar_start не должен вызываться при отказе");
     check(sendMsgCalls == 1, "C: должно быть отправлено ровно одно сообщение об отказе");
   }
+
+  reset_fixture();
+  Samovar_Mode = SAMOVAR_BK_MODE;
+  check(!mode_apply_power_on_command(SAMOVAR_START), "C0: SAMOVAR_START из чужого режима в простое должен быть отклонён");
+  check(Samovar_Mode == SAMOVAR_BK_MODE && menuSamovarStartCalls == 0, "C0: режим и программа должны остаться прежними");
 
   // Сценарий D: SAMOVAR_START, режим УЖЕ ректификация (та же ветка "своя
   // сессия") -> guard пропускает (mode == RECT), команда проходит как

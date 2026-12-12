@@ -42,7 +42,7 @@ OPEN_VALVE_SIGNATURE = "ActuatorCommandResult open_valve(bool Val, bool msg = tr
 SET_PUMP_PWM_SIGNATURE = "ActuatorCommandResult set_pump_pwm(float duty)"
 
 OPEN_VALVE_GATE_LINE = "if (mode_switch_barrier_active) return ACTUATOR_COMMAND_FAILED;\n    "
-SET_PUMP_PWM_GATE_LINE = "if (duty > 0 && mode_switch_barrier_active) return ACTUATOR_COMMAND_FAILED;\n\n  "
+SET_PUMP_PWM_GATE_LINE = "if (duty > 0 && mode_switch_barrier_active) return ACTUATOR_COMMAND_FAILED;\n  "
 
 ACTUATOR_ERROR_HARNESS = I18N_INCLUDE + r'''
 #include <cstdint>
@@ -266,6 +266,7 @@ enum ActuatorCommandResult : uint8_t {
 #endif
 
 static bool pump_started = false;
+static float pump_requested_duty = 0;
 static int bk_pwm = 0;
 static int8_t wp_count = 0;
 static uint16_t water_pump_speed = 0;
@@ -441,7 +442,7 @@ def check_set_pump_pwm() -> int:
     # Мутация 2: гейт распространён на ВЫКЛЮЧЕНИЕ - убираем условие "duty > 0 && ",
     # так что барьер блокирует и duty == 0. Нарушает "выключение проходит всегда" -
     # обязан упасть на ASSERT.
-    broadened_condition = "if (mode_switch_barrier_active) return ACTUATOR_COMMAND_FAILED;\n\n  "
+    broadened_condition = "if (mode_switch_barrier_active) return ACTUATOR_COMMAND_FAILED;\n  "
     if broadened_condition == SET_PUMP_PWM_GATE_LINE:
         print("FAIL: set_pump_pwm - мутация 'гейт на выключение' не изменяет строку", file=sys.stderr)
         return 1

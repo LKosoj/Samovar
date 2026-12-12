@@ -201,11 +201,7 @@
 
     function renderTelemetry(myObj) {
         {
-          document.getElementById('SteamTemp').innerHTML = myObj.SteamTemp.toFixed(1);
-          document.getElementById('PipeTemp').innerHTML = myObj.PipeTemp.toFixed(1);
-          document.getElementById('WaterTemp').innerHTML = myObj.WaterTemp.toFixed(1);
-          document.getElementById('TankTemp').innerHTML = myObj.TankTemp.toFixed(1);
-          document.getElementById('ACPTemp').innerHTML = myObj.ACPTemp.toFixed(1);
+          SamovarApp.renderTemperatures(myObj, 1);
           document.getElementById('WthdrwlProgress').innerHTML = myObj.WthdrwlProgress;
           if (myObj.PrgType === "P") myObj.PrgType = "Пауза; "
           else if (myObj.PrgType === "M") myObj.PrgType = "Темп. закладки солода; "

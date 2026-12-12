@@ -52,6 +52,8 @@ uint32_t i2cStepperLastScanMs = 0;
 volatile bool i2cStepperScanActive = true;
 uint8_t i2cStepperSessionMixerAddress = 0;
 uint8_t i2cStepperSessionPumpAddress = 0;
+uint8_t i2cStepperLostPumpAddress = 0;
+uint8_t i2cStepperPumpRelayAddress = 0;
 // Номер последнего отправленного кадра команды по каждому адресу. Хранится отдельно от
 // device.status: статус мог не прочитаться после записи, а копии-кандидаты отбрасываются.
 uint32_t i2cStepperLastSentSeq[I2CSTEPPER_DEVICE_COUNT] = {};
@@ -256,12 +258,27 @@ inline bool i2c_stepper_read_config(I2CStepperDevice& device,
   return false;
 }
 
+inline I2CStepperDevice* i2c_stepper_lowest_present(bool mixer) {
+  for (uint8_t address = I2CSTEPPER_V3_ADDRESS_MIN;
+       address <= I2CSTEPPER_V3_ADDRESS_MAX; address++) {
+    if (i2cstepper_v3_address_is_mixer(address) != mixer) continue;
+    I2CStepperDevice* device = i2c_stepper_device(address);
+    if (device && device->present) return device;
+  }
+  return nullptr;
+}
+
 inline void i2c_stepper_note_refresh_failure(I2CStepperDevice& device) {
   const bool selected = device.address == i2cStepperSessionMixerAddress ||
                         device.address == i2cStepperSessionPumpAddress;
   if (device.present && selected) {
     SendMsg(String(F(TR(I2C_LINK_LOST, "Потеря связи с I2C степпером, адрес "))) + device.address,
             ALARM_MSG);
+  }
+  if (device.present && !i2cstepper_v3_address_is_mixer(device.address) &&
+      (device.address == i2cStepperSessionPumpAddress ||
+       (!i2cStepperSessionPumpAddress && i2c_stepper_lowest_present(false) == &device))) {
+    i2cStepperLostPumpAddress = device.address;
   }
   device.present = false;
 }
@@ -294,6 +311,7 @@ inline bool i2c_stepper_refresh(I2CStepperDevice& device, bool force = false,
   device.status = status;
   device.present = true;
   device.everPresent = true;
+  if (i2cStepperLostPumpAddress == device.address) i2cStepperLostPumpAddress = 0;
   if (localStop) {
     device.lastStopEventSeq = status.stopEventSeq;
     SendMsg(String(F(TR(I2C_LOCAL_STOP, "Локальный останов I2C степпера, адрес "))) + device.address,
@@ -348,15 +366,6 @@ inline uint8_t i2c_stepper_present_count() {
   return count;
 }
 
-inline I2CStepperDevice* i2c_stepper_lowest_present(bool mixer) {
-  for (uint8_t address = I2CSTEPPER_V3_ADDRESS_MIN;
-       address <= I2CSTEPPER_V3_ADDRESS_MAX; address++) {
-    if (i2cstepper_v3_address_is_mixer(address) != mixer) continue;
-    I2CStepperDevice* device = i2c_stepper_device(address);
-    if (device && device->present) return device;
-  }
-  return nullptr;
-}
 
 inline void i2c_stepper_session_begin() {
   I2CStepperDevice* mixer = i2c_stepper_lowest_present(true);
@@ -729,9 +738,9 @@ inline I2CStepperDevice* select_relay_capable_device() {
       (pump->capabilities & I2CSTEPPER_V3_CAP_RELAY) ? pump : nullptr;
 }
 
-inline bool set_i2c_rele_state(uint8_t relay, bool state) {
+inline bool set_i2c_rele_state(uint8_t relay, bool state, I2CStepperDevice* device) {
   if (relay < 1 || relay > 4) return false;
-  I2CStepperDevice* device = select_relay_capable_device();
+  if (!device) device = select_relay_capable_device();
   if (!device) return false;
   if (!i2c_stepper_config_begin(*device)) return false;
   I2CStepperDevice candidate = *device;
@@ -754,7 +763,16 @@ inline uint8_t get_i2c_rele_state(uint8_t relay) {
       uint8_t((device->config.relayMask >> (relay - 1)) & 1U);
 }
 
-inline bool set_mixer_pump_target(uint8_t on) { return set_i2c_rele_state(1, on != 0); }
+inline bool set_mixer_pump_target(uint8_t on) {
+  I2CStepperDevice* device = nullptr;
+  if (i2cStepperPumpRelayAddress) device = i2c_stepper_device(i2cStepperPumpRelayAddress);
+  else device = select_relay_capable_device();
+  if (!device) return false;
+  if (on) i2cStepperPumpRelayAddress = device->address;
+  if (!set_i2c_rele_state(1, on != 0, device)) return false;
+  if (!on) i2cStepperPumpRelayAddress = 0;
+  return true;
+}
 inline uint8_t get_mixer_pump_status() { return get_i2c_rele_state(1); }
 
 #endif  // __SAMOVAR_I2CSTEPPER_H_

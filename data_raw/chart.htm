@@ -43,11 +43,7 @@ var IsCalmingPause = false; //признак паузы при отборе (ч�
         {
           document.getElementById('crnt_tm').textContent = myObj.crnt_tm;
           document.getElementById('stm').textContent = myObj.stm;
-          document.getElementById('SteamTemp').innerHTML = myObj.SteamTemp.toFixed(3);
-          document.getElementById('PipeTemp').innerHTML = myObj.PipeTemp.toFixed(3);
-          document.getElementById('WaterTemp').innerHTML = myObj.WaterTemp.toFixed(3);
-          document.getElementById('TankTemp').innerHTML = myObj.TankTemp.toFixed(3);
-          document.getElementById('ACPTemp').innerHTML = myObj.ACPTemp.toFixed(3);
+          SamovarApp.renderTemperatures(myObj, 3);
           document.getElementById('VolumeAll').innerHTML = myObj.VolumeAll;
           document.getElementById('ActualVolumePerHour').innerHTML = Number(myObj.ActualVolumePerHour).toFixed(2);
           document.getElementById('WthdrwlProgress').innerHTML = myObj.WthdrwlProgress;
@@ -68,8 +64,6 @@ var IsCalmingPause = false; //признак паузы при отборе (ч�
           setPowerButtons(myObj.PowerOn == 1);
           appendChartPoint(myObj);
 
-          var dt = myObj.SteamTemp - myObj.PipeTemp;
-          document.getElementById('DeltaTemp').innerHTML = dt.toFixed(3);
           
           let importantStatus = myObj.Status;
           if (importantStatus && importantStatus !== '') {

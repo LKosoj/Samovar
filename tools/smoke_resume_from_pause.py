@@ -65,7 +65,7 @@ using TickType_t = unsigned long;
 
 enum MESSAGE_TYPE { ALARM_MSG = 0, WARNING_MSG = 1, NOTIFY_MSG = 2 };
 enum ProgramWaitType : uint8_t { PROGRAM_WAIT_NONE = 0, PROGRAM_WAIT_STEAM, PROGRAM_WAIT_PIPE, PROGRAM_WAIT_DETECTOR };
-enum { UI_WAIT_MANUAL_BEER = 2, RUNTIME_PAIR_RESUMED = 0 };
+enum { UI_WAIT_MANUAL_BEER = 2, UI_WAIT_RECT_STEAM = 3, UI_WAIT_RECT_PIPE = 4, UI_WAIT_RECT_DETECTOR = 5, RUNTIME_PAIR_RESUMED = 0 };
 void runtime_pair_end(int, int, const char*, MESSAGE_TYPE) {}
 
 // Минимальный совместимый с Arduino String: только то, что реально нужно
@@ -83,6 +83,10 @@ private:
 // --- Глобальное состояние, которым управляют сценарии ---
 unsigned long t_min = 0;
 bool program_Wait = false;
+bool PauseOn = false;
+static bool copyWaitOk = true;
+static ProgramWaitType currentWait = PROGRAM_WAIT_NONE;
+bool copy_program_wait_type(ProgramWaitType& value) { if (!copyWaitOk) return false; value = currentWait; return true; }
 
 // [Ревью] Минимальные моки для beer-ветки resume_from_pause() (снятие
 // beerManualPause симметрично enter_manual_pause()).
@@ -142,6 +146,7 @@ static void check(bool condition, const char* message) {
 static void reset_fixture() {
   t_min = 123456;
   program_Wait = true;
+  PauseOn = false; copyWaitOk = true; currentWait = PROGRAM_WAIT_NONE;
   callOrder.clear();
   pauseWithdrawalCalls = 0;
   lastPauseWithdrawalArg = true;
@@ -189,6 +194,15 @@ int main() {
     const std::vector<std::string> expectedOrder = {"pause_withdrawal", "set_program_wait_type", "SendMsg", "detector_on_manual_resume"};
     check(callOrder == expectedOrder, "2: порядок вызовов должен включать SendMsg между set_program_wait_type и detector_on_manual_resume");
   }
+
+  reset_fixture(); copyWaitOk = false; PauseOn = true; currentWait = PROGRAM_WAIT_PIPE;
+  resume_from_pause();
+  check(PauseOn && program_Wait && t_min == 123456 && pauseWithdrawalCalls == 0 &&
+        setProgramWaitTypeCalls == 0 && detectorOnManualResumeCalls == 0 && sendMsgCalls == 1,
+        "5: отказ чтения причины должен сохранить паузу и предупредить");
+  copyWaitOk = true;
+  resume_from_pause();
+  check(!program_Wait && pauseWithdrawalCalls == 1, "5: после снятия блокировки продолжение должно пройти");
 
   // [Ревью] Сценарий 3: режим пива, ручная пауза стоит (beerManualPause=true) -
   // resume_from_pause() обязан снять её и уведомить пользователя ровно одним

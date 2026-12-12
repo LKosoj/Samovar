@@ -361,7 +361,7 @@ BROWSER_TEST = r'''async page => {
         input.value = value;
         if (!(await sendvoltage())) throw new Error("valid power rejected: " + value);
       }
-      const normalized = window.__numericRequests.at(-1).body === "voltage=1.5";
+      const normalized = window.__numericRequests.at(-1).body === "voltage=1.5&mode=0";
       const beforeInvalid = window.__numericRequests.length;
       for (const value of ["", "garbage", "NaN", "Inf", "1e999", "1e-40", "-1", "231"]) {
         input.value = value;
@@ -411,8 +411,8 @@ BROWSER_TEST = r'''async page => {
       };
     });
     if (!result.ok || !result.blocked || !result.ceilingOk ||
-        result.ceilingBody !== "pumpspeed=20" || result.delta !== 2 ||
-        result.body !== "pumpspeed=1.5") {
+        result.ceilingBody !== "pumpspeed=20&mode=0" || result.delta !== 2 ||
+        result.body !== "pumpspeed=1.5&mode=0") {
       throw new Error("index pumpspeed mismatch: " + JSON.stringify(result));
     }
   }
@@ -426,8 +426,8 @@ BROWSER_TEST = r'''async page => {
         await changetxtpwm();
       }
       const boundsSent = window.__numericRequests.length === 2 &&
-        window.__numericRequests[0].body === "watert=0" &&
-        window.__numericRequests[1].body === "watert=1023";
+        window.__numericRequests[0].body === "watert=0&mode=0" &&
+        window.__numericRequests[1].body === "watert=1023&mode=0";
       const before = window.__numericRequests.length;
       for (const value of ["", "garbage", "NaN", "Inf", "1e40", "-1", "1024", "1.5", "1,0"]) {
         text.value = value;
@@ -448,7 +448,7 @@ BROWSER_TEST = r'''async page => {
         input.value = value;
         await sendSpeed();
       }
-      const normalized = window.__numericRequests.at(-1).body === "pnbk=1.5";
+      const normalized = window.__numericRequests.at(-1).body === "pnbk=1.5&mode=0";
       const before = window.__numericRequests.length;
       for (const value of ["", "garbage", "NaN", "Inf", "1e-40", "0", "8000", "9000"]) {
         input.value = value;

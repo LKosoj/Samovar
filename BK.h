@@ -131,6 +131,7 @@ void set_water_temp(float duty) {
   if (pump_started) {
     pump_pwm.write(bk_pwm);
     water_pump_speed = bk_pwm;
+    pump_requested_duty = bk_pwm;
   }
 #else
   SendMsg((TR(BK_PUMP_CONTROL_UNSUPPORTED, "Управление насосом не поддерживается вашим оборудованием")), NOTIFY_MSG);

@@ -47,6 +47,7 @@ static bool beerMixerPumpRelayOn = false;
 static bool beerScheduledDeviceRunning = false;
 static bool beerI2cPumpStarted = false;
 static bool beerHoldClockFrozen = false;
+static bool beerBoilReconfirm = false;
 static float beerStageIdleShare = 0;  // Незасчитываемая доля времени с момента beerStageIdleSinceMs (1 = простой целиком)
 static bool beerPairErrorPending = false;
 
@@ -179,7 +180,7 @@ inline ActuatorCommandResult beer_safe_lua_outputs() {
 }
 
 // [П12] Имя осталось историческим: функция вызывается из единой точки входа
-// ручной паузы для всех типов строк (M/P/B/C/F), не только для 'F'.
+// ручной паузы для всех типов строк (M/P/B/C/F/W), не только для 'F'.
 inline bool beer_pause_fermentation_outputs() {
   return beer_safe_lua_outputs() == ACTUATOR_COMMAND_APPLIED;
 }
@@ -209,7 +210,7 @@ static inline void resetBoilingDetector() {
 // функцию зовёт reset_process_state() (sensorinit.h), поэтому после сброса процесса
 // состояние варки всегда такое же, как после штатного завершения. Без этого ручная
 // пауза beerManualPause переживала бы сброс, и следующая варка сразу вставала бы на
-// гейте строк M/P/B/C/F (beer_stage_tick), а накопители простоя/разгона и детектор
+// гейте строк M/P/B/C/F/W (beer_stage_tick), а накопители простоя/разгона и детектор
 // кипения приходили бы в новую сессию с чужими значениями.
 inline void beer_reset_stage_state() {
   beerFinishPending = false;
@@ -223,6 +224,7 @@ inline void beer_reset_stage_state() {
   beerScheduledDeviceRunning = false;
   beerI2cPumpStarted = false;
   beerHoldClockFrozen = false;
+  beerBoilReconfirm = false;
   beerPairErrorPending = false;
   beerSkipConfirmProgramNum = 0xFF;
   // Сброс/смена режима могли застать автонастройку ПИД на середине - без этого
@@ -586,6 +588,7 @@ void run_beer_program(uint8_t num) {
   reset_adaptive_heater_controller();
 #endif
   begintime = 0;
+  beerBoilReconfirm = false;
   msgfl = true;
 
   // [п.11] Несмежная строка 'B' — это НОВОЕ кипячение на остывшей жидкости:
@@ -809,6 +812,8 @@ inline void beer_update_stage_idle(ProgramType currentType, float temp, float te
     // (см. beer_stage_elapsed_ms ниже).
     if (beerManualPause && begintime > 0) {
       idleShare = 1.0f;
+    } else if (currentType == 'B' && beerBoilReconfirm) {
+      idleShare = 1.0f;
     } else if (currentType == 'P' && begintime > 0) {
       // [Пиво 02.09 A4] Простой считаем только по недогреву - перегрев сверху
       // таймер выдержки не останавливает.
@@ -883,6 +888,11 @@ void beer_stage_tick() {
   temp = controlSensor->avgTemp;
   tempDelta = hold_full_band(*controlSensor);
   ProgramType currentType = current_program_type();
+  if (currentType == 'B' && (beerManualPause || (beerStageIdleSinceMs > 0 && beerStageIdleShare == 1.0f)) &&
+      begintime > 0 && temp < MIN_BOILING_TEMP && !beerBoilReconfirm) {
+    resetBoilingDetector();
+    beerBoilReconfirm = true;
+  }
   beer_update_stage_idle(currentType, temp, tempDelta, nowMs);
   const bool holdClockFrozen = currentType == 'P' && begintime > 0 &&
       sensor_valid(*controlSensor) &&
@@ -897,14 +907,14 @@ void beer_stage_tick() {
   beerHoldClockFrozen = holdClockFrozen;
 
   // [П12] Единая точка входа ручной паузы: гейтит ВСЕ варочные строки
-  // (M/P/B/C/F) одним вызовом - выключает нагрев/клапан/насос/мешалку и не
+  // (M/P/B/C/F/W) одним вызовом - выключает нагрев/клапан/насос/мешалку и не
   // даёт строке продвинуться дальше, пока пауза активна. Вызывается ПОСЛЕ
   // beer_update_stage_idle() (простой строки продолжает копиться), но ДО
   // разбора по типам строки ниже - локальные проверки beerManualPause в
   // ветках M/P/F/B стали недостижимы и убраны. 'L' (Lua) и 'A' (автотюнинг)
   // сюда намеренно не входят - см. отчёт по П12.
   if (beerManualPause && (currentType == 'M' || currentType == 'P' || currentType == 'B' ||
-                           currentType == 'C' || currentType == 'F')) {
+                           currentType == 'C' || currentType == 'F' || currentType == 'W')) {
     // [Дефект 2 code review] check_mixer_state() тоже не вызывается, пока
     // строка на этом гейте - её метки alarm_c_min/alarm_c_low_min (АБСОЛЮТНОЕ
     // millis(), без накопителя простоя типа beerStageIdleAccumMs) иначе сдвигаются
@@ -1097,12 +1107,18 @@ void beer_stage_tick() {
     // [Пиво 02.09 A5] Без подтверждённого кипения - обычное ожидание ниже, а не тихое "продолжаем".
     if (begintime == 0 && ProgramNum > 0 && program_type_at(ProgramNum - 1) == 'B' && boilingDetector.isBoiling) begintime = millis();
 
-    if (begintime == 0) {
+    if (begintime == 0 || beerBoilReconfirm) {
       //Определяем начало кипения
       if (isBoilingStarted(temp)) {
-        msgfl = true;
-        begintime = millis();
-        SendMsg((TR(BEER_BOIL_STARTED, "Начался режим кипячения")), NOTIFY_MSG);
+        if (beerBoilReconfirm) {
+          beerBoilReconfirm = false;
+          beer_update_stage_idle(currentType, temp, tempDelta, nowMs);
+        } else {
+          msgfl = true;
+          begintime = millis();
+          SendMsg((TR(BEER_BOIL_STARTED, "Начался режим кипячения")), NOTIFY_MSG);
+        }
+        beerBoilActiveAccumMs = 0;
       } else {
         // [П13] Таймаут разгона до кипения: тик сюда попадает, только если
         // строка не на ручной паузе (см. единую точку входа выше), поэтому
@@ -1119,9 +1135,13 @@ void beer_stage_tick() {
     }
 
     //Греем до температуры кипения, исходя из того, что датчик в кубе врет не сильно
-    if (begintime == 0) {
+    if (begintime == 0 || beerBoilReconfirm) {
       // [П12] Ручная пауза обрабатывается единой точкой входа выше по функции.
       set_heater_state(BOILING_TEMP + 5, temp);
+      if (beerBoilReconfirm) {
+        check_mixer_state();
+        return;
+      }
     } else {
       //Иначе поддерживаем температуру
       set_heater_state_flag(true);
@@ -1241,6 +1261,14 @@ void check_mixer_state() {
           return;
         }
     }
+
+#ifdef USE_WATER_PUMP
+    if (beerScheduledDeviceRunning && BitIsSet(program[ProgramNum].capacity_num, 1) &&
+        pump_started && wp_count <= 10 && pump_requested_duty > 0 &&
+        water_pump_speed != pump_requested_duty) {
+      set_pump_pwm(pump_requested_duty);
+    }
+#endif
 
     // Время 0 и пауза 0 = постоянное вращение: запускаем один раз. Без этой проверки цикл
     // нулевой длины перезапускал мешалку на каждом проходе loop().

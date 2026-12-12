@@ -47,6 +47,7 @@ static WProgram program[PROGRAM_MAX];
 static uint8_t ProgramNum = 0;
 static unsigned long begintime = 0;
 static bool beerManualPause = false;
+static bool beerBoilReconfirm = false;
 static unsigned long beerStageIdleAccumMs = 0;
 static unsigned long beerStageIdleSinceMs = 0;
 static float beerStageIdleShare = 0;
@@ -72,6 +73,7 @@ static void reset_fixture() {
   ProgramNum = 0;
   begintime = 0;
   beerManualPause = false;
+  beerBoilReconfirm = false;
   beerStageIdleAccumMs = 0;
   beerStageIdleSinceMs = 0;
   beerStageIdleShare = 0;
@@ -295,7 +297,21 @@ static void test_elapsed_normal_case() {
   check(elapsed == 8500.0f, "РЕГРЕСС: обычный расчёт прошедшего активного времени сломан");
 }
 
+static void test_boil_reconfirmation_preserves_elapsed() {
+  reset_fixture(); begintime = 1000;
+  beerManualPause = true;
+  beer_update_stage_idle('B', 99, 0.3f, 11000);
+  beerBoilReconfirm = true;
+  beer_update_stage_idle('B', 90, 0.3f, 21000);
+  beerManualPause = false;
+  beer_update_stage_idle('B', 98, 0.3f, 31000);
+  check(beer_stage_elapsed_ms(31000) == 10000, "boil time must freeze through pause and reconfirmation");
+  beerBoilReconfirm = false;
+  beer_update_stage_idle('B', 99, 0.3f, 41000);
+  check(beer_stage_elapsed_ms(51000) == 20000, "boil time must resume only after reconfirmation");
+}
 int main() {
+  test_boil_reconfirmation_preserves_elapsed();
   test_manual_pause_accumulates_idle_on_pause_row();
   test_manual_pause_accumulates_idle_on_boil_row();
   test_manual_pause_accumulates_idle_on_cooling_row();

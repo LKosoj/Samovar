@@ -6,6 +6,16 @@
   "get('lang') === 'en' ? 'en' : 'ru'": "get('lang') === 'en' ? 'en' : 'de'"
  },
  "segments": {
+  "Режим изменился. Откройте актуальную страницу": "Modus geändert. Aktuelle Seite öffnen",
+  "Режим изменился: действие заблокировано": "Modus geändert. Aktion gesperrt",
+  "Автоматическая пауза": "Automatische Pause",
+  "Пивоварение": "Bierbrauen",
+  "БК": "Rückflusskolonne",
+  "Сувид": "Sous-vide",
+  "Ожидание ответа": "Warte auf Antwort",
+  "Нагрев выключен": "Heizung aus",
+  "Команда принята": "Befehl angenommen",
+  "Нет ответа на команду": "Keine Antwort auf Befehl",
   "Простой": "Leerlauf",
   "Выполнение строки": "Zeile läuft",
   "Стабилизация": "Stabilisierung",

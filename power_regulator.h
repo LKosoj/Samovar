@@ -341,6 +341,7 @@ inline void terminate_sleep_fault_locked(uint32_t now) {
 }
 
 inline ActuatorCommandResult set_power(bool On, bool enqueueResetCommand) {
+  if (On && !mode_available_in_build(Samovar_Mode)) return ACTUATOR_COMMAND_FAILED;
   if (On) {
     bool started = false;
     bool workerReady = true;

@@ -105,7 +105,7 @@ static bool take_pending_value(volatile bool& flag, volatile T& valueSlot, T& ou
   }
   return has;
 }
-static bool take_pending_flag(volatile bool& flag) {
+bool take_pending_flag(volatile bool& flag) {
   PendingCommandLockGuard guard;
   bool has = false;
   if (guard && flag) {

@@ -54,7 +54,9 @@ static bool queue_pending_flag(volatile bool& flag, bool bypassBarrier, TickType
   if (!bypassBarrier && mode_switch_in_progress()) return false;
   PendingCommandLockGuard guard(timeout);
   if (!guard) return false;
-  if ((!bypassBarrier && mode_switch_in_progress()) || flag) return false;
+  if ((!bypassBarrier && mode_switch_in_progress()) || flag ||
+      (&flag == &pending_water_auto_flag && pending_water_temp_flag) ||
+      (&flag == &pending_nbkopt_flag && pending_pnbk_flag)) return false;
   flag = true;
   return true;
 }
@@ -80,7 +82,7 @@ static bool queue_pending_nbk(const ControlNbkCommand& value, TickType_t timeout
   if (mode_switch_in_progress()) return false;
   PendingCommandLockGuard guard(timeout);
   if (!guard) return false;
-  if (mode_switch_in_progress() || pending_pnbk_flag) return false;
+  if (mode_switch_in_progress() || pending_pnbk_flag || pending_nbkopt_flag) return false;
   pending_pnbk_value = value;
   __sync_synchronize();
   pending_pnbk_flag = true;
@@ -2605,8 +2607,9 @@ static bool get_web_command_action(
     AsyncWebServerRequest *request,
     String& name,
     const AsyncWebParameter*& param) {
-  if (!request || request->params() != 1) return false;
+  if (!request || (request->params() != 1 && request->params() != 2)) return false;
   param = request->getParam(0);
+  if (param && param->name() == "mode") param = request->getParam(1);
   if (!param || !param->isPost() || param->isFile()) return false;
   // /command регистронезависима (Mixer/STATUS ≡ mixer/status): нормализуем имя команды
   // к нижнему регистру ДО allowlist и последующих сравнений. Значение параметра
@@ -2638,6 +2641,20 @@ void web_command(AsyncWebServerRequest *request) {
   if (!get_web_command_action(request, action, actionParam)) {
     send_web_command_response(request, 400, "BAD_REQUEST");
     return;
+  }
+
+  const AsyncWebParameter* modeParam = request->hasParam("mode", true)
+      ? request->getParam("mode", true) : nullptr;
+  if (request->params() == 2 && (!modeParam || modeParam->isFile() || modeParam == actionParam)) {
+    send_web_command_response(request, 400, "BAD_REQUEST");
+    return;
+  }
+  if (modeParam) {
+    const String modeText = modeParam->value();
+    if (modeText.length() != 1 || modeText[0] < '0' || modeText[0] > '7') {
+      send_web_command_response(request, 400, "BAD_REQUEST");
+      return;
+    }
   }
 
   bool boolValue = false;
@@ -2719,12 +2736,25 @@ void web_command(AsyncWebServerRequest *request) {
     return;
   }
 
+  const bool explicitStop = (action == "power" && powerValueGiven && !boolValue) ||
+      ((action == "distiller" || action == "startbk" || action == "startnbk") && !boolValue);
+  if (modeParam && !explicitStop && modeParam->value() != String((int)Samovar_Mode)) {
+    send_web_command_response(request, 409, "MODE_MISMATCH");
+    return;
+  }
+  if (boolValue && ((action == "distiller" && Samovar_Mode != SAMOVAR_DISTILLATION_MODE) ||
+                    (action == "startbk" && Samovar_Mode != SAMOVAR_BK_MODE) ||
+                    (action == "startnbk" && Samovar_Mode != SAMOVAR_NBK_MODE))) {
+    send_web_command_response(request, 409, "MODE_MISMATCH");
+    return;
+  }
+
   String commandKey = action;
   commandKey += commandKeySuffix;
 
   bool bypassThrottle = action == "reset" || action == "reboot" || action == "resetwifi" ||
       action == "lua" || action == "luastr";
-  if (!bypassThrottle && commandKey.length() > 0 && commandKey == last_command_key && millis() - last_command_time < 1500) {
+  if (!bypassThrottle && !explicitStop && commandKey.length() > 0 && commandKey == last_command_key && millis() - last_command_time < 1500) {
     send_web_command_response(request, 429, "IGNORED");
     return;
   }
@@ -2751,7 +2781,7 @@ void web_command(AsyncWebServerRequest *request) {
       command = SAMOVAR_POWER;                                         // голый power: старое поведение-переключатель
       if (!PowerOn) command = mode_power_on_command(Samovar_Mode);
     } else if (boolValue) {
-      if (!PowerOn) command = mode_power_on_command(Samovar_Mode);      // уже включено -> no-op
+      command = SAMOVAR_POWER_ON;
     } else {
       command = SAMOVAR_POWER_OFF;                                     // всегда выключить
     }

@@ -189,11 +189,7 @@
           } else {
             bootDegradedBanner.style.display = 'none';
           }
-          document.getElementById('SteamTemp').innerHTML = myObj.SteamTemp.toFixed(1);
-          document.getElementById('PipeTemp').innerHTML = myObj.PipeTemp.toFixed(1);
-          document.getElementById('WaterTemp').innerHTML = myObj.WaterTemp.toFixed(1);
-          document.getElementById('TankTemp').innerHTML = myObj.TankTemp.toFixed(1);
-          document.getElementById('ACPTemp').innerHTML = myObj.ACPTemp.toFixed(1);
+          SamovarApp.renderTemperatures(myObj, 1);
           document.getElementById('bme_pressure').innerHTML = myObj.bme_pressure.toFixed(1);
           if (myObj.hasOwnProperty('prvl')) {
             pressureLabel = 'В колонне: ';
@@ -282,8 +278,6 @@
             }
           };
 
-          var dt = myObj.SteamTemp - myObj.PipeTemp;
-          document.getElementById('DeltaTemp').innerHTML = dt.toFixed(1);
 
           WithdrawalActive = myObj.WthdrwlStatus > 0;
           RectStatusInt = Number.isFinite(myObj.SamovarStatusInt) ? myObj.SamovarStatusInt : null;

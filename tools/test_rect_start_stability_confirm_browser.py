@@ -17,11 +17,7 @@
      с текстом про нестабильный режим; ответ "нет" -> команда start=1 не отправлена.
   2. то же со статусом 51 (стабилизация).
   3. нагрев включён, статус 52 (стабильна) -> confirm() не вызывается, команда уходит.
-  4. нагрев выключен, статус 50 -> confirm() не вызывается; клиент НЕ гейтит саму
-     команду по HeaterPowerOn, поэтому POST start=1 всё равно уходит на сервер -
-     в реальности сервер ответил бы 409 POWER_OFF (WebServer.ino: action=="start"
-     проверяет PowerOn), но этот мок безусловно отвечает 200 OK, так что здесь
-     проверяется именно факт отправки, а не серверный отказ.
+  4. нагрев выключен, статус 50 -> кнопка недоступна, команда не отправляется.
   5. регресс старого поведения: отбор уже идёт (WthdrwlStatus > 0), статус 50 ->
      confirm() вызывается один раз именно с текстом "Перейти к следующей программе?".
   6. [владелец Б6: предупреждение, а не запрет] разгон (50), нагрев включён, отбор не
@@ -93,7 +89,7 @@ BROWSER_TEST = r'''async page => {
     alc: 0, stm_alc: 0, ISspd: 0, wp_spd: 0, i2c_pump_present: 0,
     i2c_pump_running: 0, i2c_pump_remaining_ml: 0, i2c_pump_speed: 0,
     PowerOn: 1, StepperStepMl: 111,
-    heaterAlarmLatched: 0, heaterAlarmReason: '', latestMessageSequence: 0,
+    heaterAlarmLatched: 0, heaterAlarmReason: '', latestMessageSequence: 0, sessionId: 0,
   };
 
   async function runScenario({ powerOn, status, withdrawalActive, confirmResult }) {
@@ -107,7 +103,8 @@ BROWSER_TEST = r'''async page => {
     await page.waitForFunction(() => window.RectStatusInt !== null);
     await page.evaluate(result => { window.__confirmResult = result; }, confirmResult);
     const before = commandPosts.length;
-    await page.locator("#start").click();
+    if (powerOn) await page.locator("#start").click();
+    else expect(await page.locator("#start").isDisabled(), "heater off: start must be disabled");
     const confirms = await page.evaluate(() => window.__confirmMessages.slice());
     const sent = commandPosts.length > before &&
       commandPosts[commandPosts.length - 1].includes("start=1");
@@ -148,18 +145,15 @@ BROWSER_TEST = r'''async page => {
     expect(result.sent, "stable (52): start=1 must be sent without any confirmation");
   }
 
-  // 4. Нагрев выключен - предупреждать не о чем, но клиент не гейтит саму команду по
-  //    HeaterPowerOn: POST start=1 всё равно уходит (в реальности сервер ответил бы
-  //    409 POWER_OFF, но этот мок безусловно отвечает 200 OK, поэтому здесь проверяем
-  //    именно факт отправки, а не серверный отказ).
+  // 4. В простое переход заблокирован до отправки команды.
   {
     const result = await runScenario({
       powerOn: false, status: 50, withdrawalActive: false, confirmResult: false,
     });
     expect(result.confirms.length === 0,
       "heater off: confirm must NOT be called, got " + JSON.stringify(result.confirms));
-    expect(result.sent,
-      "heater off: start=1 must still be sent by the client (no client-side HeaterPowerOn gate)");
+    expect(!result.sent,
+      "heater off: start=1 must not be sent");
   }
 
   // 6. [Б6] Разгон (50), нагрев включён, отбор не идёт, оператор СОГЛАШАЕТСЯ с
@@ -188,6 +182,55 @@ BROWSER_TEST = r'''async page => {
       "withdrawal active: confirm text regressed: " + JSON.stringify(result.confirms));
     expect(result.sent, "withdrawal active: start=1 must be sent once user confirms");
   }
+
+  expect(commandPosts.at(-1) === "start=1&mode=0", "the start command must include the displayed mode");
+  expect(await page.locator('#currentMode').innerText() === 'Ректификация', 'missing current mode');
+  let acceptRequest;
+  const pendingRequest = new Promise(resolve => { acceptRequest = resolve; });
+  await page.route("**/command", route => { acceptRequest(route); }, {times:1});
+  await page.evaluate(() => { window.sent = SamovarApp.sendCommand('power=0'); });
+  const held = await pendingRequest;
+  expect(await page.locator('#commandStatus').innerText() === 'Ожидание ответа', "missing pending status");
+  expect(held.request().postData() === 'power=0', 'switching off must work across modes');
+  await held.fulfill({status:200,body:'OK'});
+  expect(await page.evaluate(() => window.sent) && await page.locator('#commandStatus').innerText() === 'Команда принята',
+    "accepted command was not reported");
+  expect(await page.locator('#power').inputValue() === 'Выключить нагрев', "acceptance changed actual power state");
+  await page.route("**/command", route => {
+    expect(route.request().postData() === 'pause=1&mode=0', 'pause must carry the displayed mode');
+    return route.fulfill({status:503,json:{error:'BUSY'}});
+  }, {times:1});
+  expect(!await page.evaluate(() => SamovarApp.sendCommand('pause=1')) &&
+    (await page.locator('#commandStatus').innerText()).includes('не принята'), 'BUSY looked like success');
+  const actionColors = () => page.evaluate(() => ['start','pause','reset'].map(id => {
+    const style = getComputedStyle(document.getElementById(id));
+    return [style.backgroundColor, style.color, style.borderTopColor];
+  }));
+  const activeColors = await actionColors();
+  currentFixture = {...currentFixture, PowerOn:0, WthdrwlStatus:0};
+  await page.waitForFunction(() => ['start','pause','reset'].every(id => document.getElementById(id).disabled));
+  expect(await page.locator('#start').evaluate(e => getComputedStyle(e).cursor === 'not-allowed'),
+    'idle actions must look disabled');
+  const idleColors = await actionColors();
+  expect(idleColors.every((colors, i) => colors.every((color, j) =>
+    color === idleColors[0][j] && color !== activeColors[i][j])),
+    'idle controls must share distinct background, text and border colors: ' + JSON.stringify({idleColors, activeColors}));
+  currentFixture.PowerOn = 1;
+  await page.waitForFunction(() => ['start','pause','reset'].every(id => !document.getElementById(id).disabled));
+
+  expect(JSON.stringify(await actionColors()) === JSON.stringify(activeColors),
+    'active colors did not return after heating resumed');
+
+  // В другой вкладке режим сменился на пиво. Контроллер отдаёт beer.htm по тому же /index.htm.
+  const beer = await (await page.request.get(baseUrl + '/beer.htm')).text();
+  const bootstrap = await (await page.request.get(baseUrl + '/ui-bootstrap')).json();
+  await page.route("**/index.htm", route => route.fulfill({contentType:'text/html',body:beer}));
+  await page.route("**/ui-bootstrap", route => route.fulfill({json:{...bootstrap, mode:2}}));
+  const beforeSwitch = commandPosts.length;
+  currentFixture = {...currentFixture, ui:{m:2,p:0}, PowerOn:0, BeerManualPause:0, BeerBrewOrder:'allinone'};
+  await page.waitForFunction(() => document.body.dataset.scheme === 'beer' && !document.body.inert);
+  expect(await page.locator('#currentMode').innerText() === 'Пивоварение' && commandPosts.length === beforeSwitch,
+    'old controls survived the mode switch or sent a command');
 
   if (failures.length > 0) {
     throw new Error(failures.join("\n"));

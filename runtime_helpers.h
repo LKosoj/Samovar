@@ -137,12 +137,16 @@ struct BlynkLockGuard {
 
 bool mode_switch_in_progress();
 
+extern volatile bool pending_water_temp_flag;
+extern volatile bool pending_water_auto_flag;
+
 template <typename T>
 inline bool queue_pending_value(volatile bool& flag, volatile T& valueSlot, T value, TickType_t timeout = pdMS_TO_TICKS(50)) {
   if (mode_switch_in_progress()) return false;
   PendingCommandLockGuard guard(timeout);
   if (!guard) return false;
-  if (mode_switch_in_progress() || flag) return false;
+  if (mode_switch_in_progress() || flag ||
+      (&flag == &pending_water_temp_flag && pending_water_auto_flag)) return false;
   valueSlot = value;
   __sync_synchronize();
   flag = true;
