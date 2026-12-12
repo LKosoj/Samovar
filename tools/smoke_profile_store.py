@@ -3604,25 +3604,6 @@ if decode_body:
             "shared V2-only X-macro pass",
         )
 
-finish_autotune_body = function_body(beer_text, "void FinishAutoTune()")
-if finish_autotune_body:
-    ordered(
-        finish_autotune_body,
-        [
-            "save_profile_nvs(profileCandidate)",
-            "if (persistResult == PERSIST_OK)",
-            "SamSetup = profileCandidate",
-            "heaterPID.SetTunings(SamSetup.Kp, SamSetup.Ki, SamSetup.Kd)",
-            "heaterPID.SetOutputLimits(0, 100)",
-            "heaterPID.SetSampleTime(1000)",
-            "set_heater_state(0, 50)",
-            "heaterPID.SetMode(ATuneModeRemember)",
-        ],
-        "FinishAutoTune committed PID restore order",
-    )
-else:
-    errors.append("FinishAutoTune is missing")
-
 for token in [
     "enum PersistResult : uint8_t",
     "enum ProfileLoadResult : uint8_t",

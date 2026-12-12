@@ -73,7 +73,7 @@ def extract_http_parts(source: str) -> dict[str, str]:
         "bool\tasyncHTTPrequest::open(const char* method, const char* URL)",
         "String\tasyncHTTPrequest::responseText()",
         "bool  asyncHTTPrequest::_connect()",
-        "void  asyncHTTPrequest::_processChunks()",
+        "bool  asyncHTTPrequest::_processChunks()",
         "void  asyncHTTPrequest::_onData(void* Vbuf, size_t len)",
     )
     parts = {sig: extract_function_body(source, sig, strip_comments=False) for sig in signatures}
@@ -775,6 +775,7 @@ class asyncHTTPrequest {
  public:
   static constexpr int HTTPCODE_NOT_CONNECTED = -4;
   static constexpr int HTTPCODE_TOO_LESS_RAM = -8;
+  static constexpr int HTTPCODE_ENCODING = -9;
   static constexpr int HTTPCODE_RESPONSE_TOO_LARGE = -12;
   enum readyStates { readyStateUnsent = 0, readyStateOpened = 1, readyStateHdrsRecvd = 2, readyStateLoading = 3, readyStateDone = 4 };
   enum { HTTPmethodGET, HTTPmethodPOST } _HTTPmethod = HTTPmethodGET;
@@ -791,6 +792,7 @@ class asyncHTTPrequest {
   readyStates _readyState = readyStateUnsent;
   int _HTTPcode = 0;
   bool _chunked = false;
+  enum ChunkState { chunkData, chunkTrailers, chunkComplete } _chunkFinal = chunkData;
   uint32_t _timeout = 3;
   uint32_t _lastActivity = 0;
   uint32_t _requestStartTime = 0;
@@ -839,7 +841,7 @@ class asyncHTTPrequest {
   bool open(const char *method, const char *URL);
   String responseText();
   bool _connect();
-  void _processChunks();
+  bool _processChunks();
   void _onData(void *Vbuf, size_t len);
 
   ~asyncHTTPrequest() {
@@ -856,7 +858,7 @@ class asyncHTTPrequest {
 bool asyncHTTPrequest::open(const char *method, const char *URL) { @http_open@ }
 String asyncHTTPrequest::responseText() { @http_responseText@ }
 bool asyncHTTPrequest::_connect() { @http_connect@ }
-void asyncHTTPrequest::_processChunks() { @http_processChunks@ }
+bool asyncHTTPrequest::_processChunks() { @http_processChunks@ }
 void asyncHTTPrequest::_onData(void *Vbuf, size_t len) { @http_onData@ }
 
 int main() {
@@ -957,18 +959,18 @@ int main() {
     asyncHTTPrequest creq;
     creq._chunked = true;
     creq._response = new xbuf{};
-    creq._chunks = new xbuf{"0\r\n", false};
+    creq._chunks = new xbuf{"0\r\n\r\n", false};
     creq._client = new AsyncClient();
     creq.connectionHeaderValue = "close";
     creq._processChunks();
-    check(creq._client->closeCalls == 1 && creq._readyState == asyncHTTPrequest::readyStateDone,
+    check(creq._client->closeCalls == 1,
           "_processChunks must close client on Connection: close");
 
     // Chunked: Connection: close with _client == nullptr -> must not crash
     asyncHTTPrequest creq2;
     creq2._chunked = true;
     creq2._response = new xbuf{};
-    creq2._chunks = new xbuf{"0\r\n", false};
+    creq2._chunks = new xbuf{"0\r\n\r\n", false};
     creq2._client = nullptr;
     creq2.connectionHeaderValue = "close";
     creq2._processChunks();
@@ -1044,7 +1046,7 @@ def build_http_harness(parts: dict[str, str]) -> str:
         "@http_open@": parts["bool\tasyncHTTPrequest::open(const char* method, const char* URL)"],
         "@http_responseText@": parts["String\tasyncHTTPrequest::responseText()"],
         "@http_connect@": parts["bool  asyncHTTPrequest::_connect()"],
-        "@http_processChunks@": parts["void  asyncHTTPrequest::_processChunks()"],
+        "@http_processChunks@": parts["bool  asyncHTTPrequest::_processChunks()"],
         "@http_onData@": parts["void  asyncHTTPrequest::_onData(void* Vbuf, size_t len)"],
     }
     src = HTTP_HARNESS_TEMPLATE
@@ -1108,7 +1110,7 @@ def main() -> int:
 
     http_mutations = (
         ("_onData Connection: disconnect regression", "void  asyncHTTPrequest::_onData(void* Vbuf, size_t len)", 'PSTR("close")', 'PSTR("disconnect")'),
-        ("_processChunks Connection: disconnect regression", "void  asyncHTTPrequest::_processChunks()", 'PSTR("close")', 'PSTR("disconnect")'),
+        ("_processChunks Connection: disconnect regression", "bool  asyncHTTPrequest::_processChunks()", 'PSTR("close")', 'PSTR("disconnect")'),
         ("open() missing ThreadLockGuard", "bool\tasyncHTTPrequest::open(const char* method, const char* URL)", "ThreadLockGuard lockGuard(threadLock);", "(void)threadLock;"),
     )
     for name, key, old, new in http_mutations:

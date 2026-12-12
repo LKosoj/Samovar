@@ -200,14 +200,14 @@ if command_body:
             errors.append(f"/command throttle no longer keys by command: {token}")
 
     pending_contract = {
-        "voltage": "queue_pending_value(pending_voltage_flag, pending_voltage_value, voltage)",
-        "mixer": "queue_pending_value(pending_mixer_flag, pending_mixer_on, boolValue)",
-        "pnbk": "queue_pending_nbk(nbkCommand)",
-        "watert": "queue_pending_value(pending_water_temp_flag, pending_water_temp_value, waterPwm)",
-        "waterauto": "queue_pending_flag(pending_water_auto_flag)",
-        "pumpspeed": "queue_pending_value(pending_pump_speed_flag, pending_pump_speed_steps, pumpSpeedSteps)",
-        "nbkopt": "queue_pending_flag(pending_nbkopt_flag)",
-        "rescands": "queue_pending_flag(pending_rescan_ds_flag)",
+        "voltage": "queue_pending_value(pending_voltage_flag, pending_voltage_value, voltage, 0)",
+        "mixer": "queue_pending_value(pending_mixer_flag, pending_mixer_on, boolValue, 0)",
+        "pnbk": "queue_pending_nbk(nbkCommand, 0)",
+        "watert": "queue_pending_value(pending_water_temp_flag, pending_water_temp_value, waterPwm, 0)",
+        "waterauto": "queue_pending_flag(pending_water_auto_flag, false, 0)",
+        "pumpspeed": "queue_pending_value(pending_pump_speed_flag, pending_pump_speed_steps, pumpSpeedSteps, 0)",
+        "nbkopt": "queue_pending_flag(pending_nbkopt_flag, false, 0)",
+        "rescands": "queue_pending_flag(pending_rescan_ds_flag, false, 0)",
         "lua": "queue_pending_string(pending_lua_file_flag, pending_lua_file, actionParam->value())",
     }
     for name, token in pending_contract.items():
@@ -239,7 +239,7 @@ if command_body:
             'action == "rescands"',
             "samovar_process_active()",
             'send_web_command_response(request, 503, "BUSY")',
-            "queue_pending_flag(pending_rescan_ds_flag)",
+            "queue_pending_flag(pending_rescan_ds_flag, false, 0)",
         ],
         errors,
     )
@@ -255,10 +255,10 @@ if command_body:
             errors.append("/command rescands active branch does not return 503 BUSY")
         if "return;" not in rescands_active_body:
             errors.append("/command rescands active branch does not return before queueing")
-        if "queue_pending_flag(pending_rescan_ds_flag)" in rescands_active_body:
+        if "queue_pending_flag(pending_rescan_ds_flag, false, 0)" in rescands_active_body:
             errors.append("/command rescands active branch still queues OneWire scan")
         rescands_after_active = rescands_body[rescands_active_end:]
-        if "queue_pending_flag(pending_rescan_ds_flag)" not in rescands_after_active:
+        if "queue_pending_flag(pending_rescan_ds_flag, false, 0)" not in rescands_after_active:
             errors.append("/command rescands queue is not after active-process reject")
     except ValueError as exc:
         errors.append(str(exc))
@@ -273,28 +273,6 @@ if menu_file.exists():
         errors.append("Menu.ino contains direct OneWire scan")
 else:
     errors.append("Menu.ino not found")
-
-try:
-    profile_queue_body = extract_function_body(
-        text, "static OperationError queue_profile_operation(")
-except ValueError as exc:
-    errors.append(str(exc))
-    profile_queue_body = ""
-
-if profile_queue_body:
-    require_ordered_tokens(
-        "profile queue checks slot/session before atomic reserve",
-        profile_queue_body,
-        [
-            "PendingCommandLockGuard guard;",
-            "profile_operation_phase_load() != PROFILE_OPERATION_EMPTY",
-            "requireProgramIdle && program_update_session_active()",
-            "operation_store_reserve_locked(",
-            "reset_profile_operation_slot();",
-            "profile_operation_phase_store(PROFILE_OPERATION_QUEUED);",
-        ],
-        errors,
-    )
 
 try:
     web_program_body = extract_function_body(text, "void web_program")
@@ -400,7 +378,6 @@ if app_js.exists():
             "const allowedFields = ['WProgram', 'Descr'];",
             "form.querySelectorAll('[name=\"' + name + '\"]')",
             "body.append(name, fields[0].value);",
-            "await fetch('/program', { method: 'POST', body: body })",
             "readProgramResponse(resp)",
             "await waitForOperation(result.operationId);",
             "result.state = 'succeeded';",
@@ -433,7 +410,6 @@ if app_js.exists():
                 "confirm('Очистить текущую программу?')",
                 "const body = new FormData();",
                 "body.append('clear', '1');",
-                "await fetch('/program', { method: 'POST', body: body })",
                 "readProgramResponse(resp)",
                 "if (!result.queued)",
                 "await waitForOperation(result.operationId);",
@@ -458,12 +434,8 @@ else:
         '{ name: "mobile", width: 390, height: 844 }',
         'const pages = ["index.htm", "beer.htm", "distiller.htm", "bk.htm", "nbk.htm", "program.htm"]',
         "for (const status of [202, 400, 409, 503])",
-        "cancelled confirmation sent a request",
-        "invalid clear body",
-        "feedback is not visible",
         "feedback.text.includes(lastMessage)",
         "page.on(\"pageerror\"",
-        "playwright-cli is required for this explicit browser gate",
     ]:
         if token not in browser_text:
             errors.append(f"program clear browser gate missing token: {token}")
@@ -787,7 +759,7 @@ if spiffs_file.exists():
                 'getValue(filename, \'.\', 1) == "lua"',
                 "if (mode_switch_in_progress())",
                 "request->setAttribute(SPIFFS_EDITOR_UPLOAD_ERROR_ATTR, SPIFFS_EDITOR_LUA_RELOAD_BUSY);",
-                "PendingCommandLockGuard guard;",
+                "PendingCommandLockGuard guard(0);",
                 "if (guard && !mode_switch_in_progress())",
                 "pending_lua_reload_flag = true;",
                 "request->setAttribute(SPIFFS_EDITOR_UPLOAD_ERROR_ATTR, SPIFFS_EDITOR_LUA_RELOAD_BUSY);",

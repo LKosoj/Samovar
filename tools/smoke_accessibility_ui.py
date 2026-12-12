@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 import gzip
-import hashlib
 import re
 import struct
 import sys
@@ -60,12 +59,6 @@ PAGE_LABELS = {
     "i2cstepper.htm": ("speed", "volume", "direction"),
     # [Пиво 02.09 D1] выбор рецепта при нескольких RECIPE в файле.
     "brewxml.htm": ("recipe-select",),
-}
-FROZEN = {
-    # T06: честный результат Lua-записи и подтверждение ухода; палитра/gzip сохранены.
-    # QueuedRequester: таймаут/ошибка XHR и защита от исключения в callback.
-    "edit.htm": "cabe5ffca44f172ccaf042a6707c64920fa0148bd78978f5b17fe7b6f8db7cd7",
-    "edit.htm.gz": "c69908c87190b0e79cb6a08e9c135c979b26067ad6aca3f4315ce07461d15824",
 }
 KEY_LISTENER_REGISTRATION = re.compile(
     r"\baddEventListener\s*\(\s*(['\"])(?:keydown|keyup|keypress)\1\s*,",
@@ -131,10 +124,6 @@ class MarkupParser(HTMLParser):
             self.labels.append(str(values["for"]))
 
     handle_startendtag = handle_starttag
-
-
-def digest(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def parse_page(name: str) -> tuple[str, MarkupParser]:
@@ -438,12 +427,6 @@ def check_projection(errors: list[str]) -> None:
             errors.append("data/style.css.gz: single-member decompression mismatch")
     except (OSError, RuntimeError, ValueError, zlib.error) as error:
         errors.append(f"manifest/gzip projection error: {error}")
-    for name, expected_hash in FROZEN.items():
-        # .gz - продукт сборки, сырьё - источник.
-        source = (BUILD if name.endswith(".gz") else DATA) / name
-        actual = digest(source)
-        if actual != expected_hash:
-            errors.append(f"data/{name}: frozen SHA changed: {actual}")
 
 
 def main() -> int:

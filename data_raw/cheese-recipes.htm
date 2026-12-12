@@ -79,7 +79,7 @@
           <button id="convertRecipe" class="button secondary" type="button" disabled></button>
         </div>
         <ul id="recipeWarnings" class="warnings"></ul>
-        <textarea id="programPreview" class="program-preview" readonly aria-label=""></textarea>
+        <textarea id="programPreview" name="WProgram" class="program-preview" readonly aria-label=""></textarea>
         <div class="recipes-actions">
           <button id="applyRecipe" class="button primary" type="button" disabled></button>
           <a class="button secondary" href="/cheese.htm"></a>
@@ -468,12 +468,6 @@
 
   function status(message, kind) { byId('recipeStatus').textContent = message || ''; byId('recipeStatus').dataset.kind = kind || ''; }
   function authHeaders() { return state.token ? { Authorization: 'Bearer ' + state.token } : {}; }
-  async function jsonRequest(url, options) {
-    var response = await fetch(url, options || {});
-    var body = await response.json().catch(function () { return {}; });
-    if (!response.ok) throw new Error(body.message || ('HTTP ' + response.status));
-    return body;
-  }
   function catalogUrl() {
     var path = state.catalog === 'my' ? 'me/recipes' : 'recipes';
     var url = new URL(path, API_BASE);
@@ -491,7 +485,7 @@
     try {
       var filtersUrl = new URL('recipes/filters', API_BASE);
       filtersUrl.searchParams.set('lang', language);
-      var options = await jsonRequest(filtersUrl.toString());
+      var options = await SamovarApp.requestJson(filtersUrl.toString());
       Object.keys(state.filters).forEach(function (key) {
         var select = byId('recipe' + key.charAt(0).toUpperCase() + key.slice(1));
         (Array.isArray(options[key]) ? options[key] : []).forEach(function (item) {
@@ -510,7 +504,7 @@
     if (state.catalog === 'my' && !state.token) { status(t('noToken'), 'error'); renderList([]); return; }
     status(t('loading'));
     try {
-      var page = await jsonRequest(catalogUrl(), state.catalog === 'my' ? { headers: authHeaders() } : {});
+      var page = await SamovarApp.requestJson(catalogUrl(), state.catalog === 'my' ? { headers: authHeaders() } : {});
       state.total = Number(page.total) || 0;
       var items = Array.isArray(page.items) ? page.items : [];
       if (state.catalog === 'my' && state.query) {
@@ -543,7 +537,7 @@
       var isMine = state.catalog === 'my';
       var path = isMine ? 'me/recipes/' + encodeURIComponent(item.id) : 'recipes/' + encodeURIComponent(item.slug);
 		var url = new URL(path, API_BASE); url.searchParams.set('lang', language);
-		var payload = await jsonRequest(url.toString(), isMine ? { headers: authHeaders() } : {});
+		var payload = await SamovarApp.requestJson(url.toString(), isMine ? { headers: authHeaders() } : {});
       Array.prototype.forEach.call(byId('recipeList').querySelectorAll('button'), function (entry) { entry.removeAttribute('aria-current'); });
       button.setAttribute('aria-current', 'true');
       setRecipe(normalizeJson(payload), isMine ? t('myRecipe') : t('catalogSource', {catalog: t(state.catalog)}));
@@ -608,10 +602,8 @@
     if (state.applying || !state.conversion || !state.conversion.valid || state.mode !== 7) return;
     state.applying = true; byId('applyRecipe').disabled = true; status(t('applying'));
     try {
-      var body = new FormData(); body.append('WProgram', state.conversion.program);
-      var response = await fetch('/program', { method: 'POST', body: body });
-      var result = await response.json().catch(function () { return {}; });
-      if (!response.ok || result.ok === false) throw new Error(SamovarApp.operationErrorText(result.err || result.error || '') || ('HTTP ' + response.status));
+      var result = await SamovarApp.postProgram(byId('programPreview').closest('section'));
+      if (!result.ok) throw new Error(result.err);
       status(t('accepted'), 'ok');
     } catch (error) { status(t('notApplied') + error.message, 'error'); byId('applyRecipe').disabled = false; }
     finally { state.applying = false; }
@@ -647,7 +639,7 @@
   localizePage();
   updateEquipmentVisibility();
   loadFilters();
-  jsonRequest('/cheese-recipes-bootstrap', { cache: 'no-store' }).then(function (bootstrap) {
+  SamovarApp.requestJson('/cheese-recipes-bootstrap', { cache: 'no-store' }).then(function (bootstrap) {
     state.token = typeof bootstrap.blynkToken === 'string' ? bootstrap.blynkToken : '';
     state.mode = Number(bootstrap.mode);
     SamovarApp.applyModeNavigation(state.mode);

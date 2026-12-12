@@ -219,7 +219,7 @@ BROWSER_TEST = r'''async page => {
         let body = null;
         if (options && options.body instanceof FormData) body = Array.from(options.body.entries());
         else if (options && options.body !== undefined) body = String(options.body);
-        window.__numericRequests.push({ url: raw, method: options && options.method || "GET", body });
+        window.__numericRequests.push({ url: raw, method: options && options.method || "GET", cache: options?.cache, body });
         const isI2cMutation = kind === "json" &&
           new URL(raw, window.location.origin).searchParams.has("cmd");
         if (kind === "json" && !isI2cMutation) return nativeFetch(url, options);
@@ -810,6 +810,10 @@ BROWSER_TEST = r'''async page => {
       speed.value = "777";
       target.value = "555";
       await refresh();
+      const refreshRequest = window.__numericRequests.at(-1);
+      if (refreshRequest?.url !== "/i2cstepper?address=2" || refreshRequest.cache !== "no-store") {
+        throw new Error("I2C refresh must bypass cache: " + JSON.stringify(refreshRequest));
+      }
       const keptTyped = loadedFromDevice && speed.value === "777" && target.value === "555";
       speed.value = "65.535";
       target.value = "100000";

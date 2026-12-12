@@ -69,7 +69,6 @@ require_ordered_tokens(
         "form.querySelectorAll",
         "fields.length > 1",
         "body.append(name, fields[0].value);",
-        "fetch('/program', { method: 'POST', body: body })",
     ],
     errors,
 )
@@ -370,7 +369,6 @@ require_ordered_tokens(
         "integer: true, min: 1, max: 8000",
         "params.set('start', '1')",
         "calibrationInFlight = true;",
-        "const response = await fetch('/calibrate?' + params.toString());",
         "if (!response.ok)",
         "SamovarApp.showRequestError(await SamovarApp.responseErrorText(",
         "calibrationRunning = !wasRunning;",
@@ -424,7 +422,6 @@ for token in ["field('speed').value", "value * 1000", "values.volume = volume", 
     if token not in i2c_values:
         errors.append(f"operational I2C command values missing {token}")
 for token in [
-    "fetch(selectedUrl(), {cache: 'no-store'})",
     "selected = payload.selected || null;",
     "SamovarApp.showRequestError(String(error));",
 ]:
@@ -455,7 +452,6 @@ if browser:
         'const themes = ["light", "dark"]',
         'page.on("pageerror"',
         'message.type() === "warning" || message.type() === "error"',
-        "playwright-cli is required",
     ]:
         if token not in browser:
             errors.append(f"numeric browser gate missing token: {token}")

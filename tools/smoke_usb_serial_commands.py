@@ -40,7 +40,7 @@ def escaped_body() -> str:
 
 def json_string_print_source() -> str:
     start = STRING_UTILS_SOURCE.index("class JsonStringPrint : public Print {")
-    end = STRING_UTILS_SOURCE.index("/** JSON-строка", start)
+    end = STRING_UTILS_SOURCE.index("inline String toJsonString(", start)
     return STRING_UTILS_SOURCE[start:end].strip()
 
 

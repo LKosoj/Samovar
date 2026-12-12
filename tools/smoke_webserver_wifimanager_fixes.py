@@ -39,6 +39,13 @@ HARNESS = r'''
 #include <thread>
 #include <vector>
 
+static bool fail_response_buffer_allocation = false;
+void *operator new(std::size_t size, const std::nothrow_t &) noexcept {
+  if (fail_response_buffer_allocation) return nullptr;
+  try { return ::operator new(size); } catch (const std::bad_alloc &) { return nullptr; }
+}
+void operator delete(void *ptr, const std::nothrow_t &) noexcept { ::operator delete(ptr); }
+
 // Minimal Arduino-like String
 class String {
  public:
@@ -120,15 +127,24 @@ struct StubClient {
   int sendCalls = 0;
   int closeCalls = 0;
   bool canSendVal = true;
+  uint32_t ackTimeout = 2501;
+  uint32_t rxTimeout = 0;
+  uint32_t now = 0;
+  uint32_t lastPacket = 0;
+  uint32_t getAckTimeout() const { return ackTimeout; }
+  uint32_t getRxTimeout() const { return rxTimeout; }
+  void setRxTimeout(uint32_t timeout) { rxTimeout = timeout; }
+  void acknowledge() { lastPacket = now; }
+  void pollTimeout() { if (rxTimeout && now - lastPacket >= rxTimeout * 1000) close(); }
+
   std::function<void()> onCloseHook;
 
-  size_t add(const char *, size_t len) {
+  std::string accepted;
+  size_t add(const char *data, size_t len) {
     if (forceAddZero) return 0;
-    if (nextAddResult > 0) {
-      size_t r = std::min(len, nextAddResult);
-      return r;
-    }
-    return len;
+    size_t n = nextAddResult ? std::min(len, nextAddResult) : len;
+    accepted.append(data, n);
+    return n;
   }
   size_t space() const { return spaceVal; }
   bool send() {
@@ -164,6 +180,7 @@ class AsyncAbstractResponse {
   std::unique_ptr<std::array<uint8_t, ASYNC_RESPONCE_BUFF_SIZE>> _send_buffer;
   size_t _send_buffer_len = 0;
   size_t _send_buffer_offset = 0;
+  bool _send_buffer_final = false;
   bool sourceValid = true;
   size_t fillResult = 0;
 
@@ -245,6 +262,105 @@ static void test_write_send_buffs() {
     assert(written == 0);
     assert(resp._in_flight == 10);
     assert(resp._in_flight_credit == 2);
+  }
+
+  // An allocation failure closes the connection instead of retrying forever.
+  for (size_t length : {size_t(10), size_t(50)}) {
+    StubClient client;
+    WebRespRequestStub req{&client};
+    AsyncAbstractResponse resp;
+    resp._state = RESPONSE_CONTENT;
+    resp._contentLength = length;
+    resp.fillResult = length;
+    fail_response_buffer_allocation = true;
+    resp.write_send_buffs(&req, 0, 0);
+    fail_response_buffer_allocation = false;
+    assert(resp._state == RESPONSE_FAILED);
+    assert(client.closed);
+    assert(client.sendCalls == 0);
+  }
+
+  // The final buffer must survive both zero and partial TCP writes.
+  for (bool chunked : {false, true}) {
+    for (size_t first : {size_t(0), size_t(3)}) {
+      StubClient client;
+      client.forceAddZero = first == 0;
+      client.nextAddResult = first;
+      WebRespRequestStub req{&client};
+      AsyncAbstractResponse resp;
+      resp._state = RESPONSE_CONTENT;
+      resp._chunked = chunked;
+      resp._contentLength = 10;
+      // For chunked responses the last block is the empty terminator.
+      resp.fillResult = chunked ? 0 : 10;
+      size_t written = resp.write_send_buffs(&req, 0, 0);
+      assert(written == first);
+      assert(resp._state == RESPONSE_CONTENT);
+      assert(resp._send_buffer_len > resp._send_buffer_offset);
+      assert(client.sendCalls == (first ? 1 : 0));
+      client.forceAddZero = false;
+      client.nextAddResult = 0;
+      written += resp.write_send_buffs(&req, first, 0);
+      assert(resp._state == RESPONSE_END);
+      assert(client.accepted == (chunked ? "0000\r\n\r\n" : "AAAAAAAAAA"));
+      assert(written == client.accepted.size());
+      assert(resp._writtenLength == written);
+    }
+  }
+
+  // Zero TCP writes arm a deadline without renewing it on subsequent polls.
+  for (bool headers : {false, true}) {
+    for (uint32_t timeout : {uint32_t(1000), uint32_t(2501)}) {
+      StubClient client;
+      client.ackTimeout = timeout;
+      client.forceAddZero = true;
+      WebRespRequestStub req{&client};
+      AsyncAbstractResponse resp;
+      resp._state = headers ? RESPONSE_HEADERS : RESPONSE_CONTENT;
+      resp._assembled_headers = "HTTP/1.1 200 OK\r\n\r\n";
+      resp._contentLength = 10;
+      resp.fillResult = 10;
+      resp.write_send_buffs(&req, 0, 0);
+      assert(client.rxTimeout == (timeout + 999) / 1000);
+      client.now = client.rxTimeout * 1000 - 1;
+      resp.write_send_buffs(&req, 0, 0);
+      client.pollTimeout();
+      assert(!client.closed);
+      ++client.now;
+      client.pollTimeout();
+      assert(client.closed);
+    }
+  }
+  // Progress cancels the deadline; a subsequent ACK starts a fresh idle period.
+  for (bool headers : {false, true}) {
+    StubClient client;
+    client.forceAddZero = true;
+    WebRespRequestStub req{&client};
+    AsyncAbstractResponse resp;
+    resp._state = headers ? RESPONSE_HEADERS : RESPONSE_CONTENT;
+    resp._assembled_headers = "HTTP/1.1 200 OK\r\n\r\n";
+    resp._contentLength = 10;
+    resp.fillResult = 10;
+    resp.write_send_buffs(&req, 0, 0);
+    client.now = 2000;
+    client.forceAddZero = false;
+    if (headers) client.nextAddResult = 3;
+    resp.write_send_buffs(&req, 0, 0);
+    assert(client.rxTimeout == 0);
+    client.acknowledge();
+    client.now = 6000;
+    client.pollTimeout();
+    assert(!client.closed);
+  }
+  // No data from a streaming source is not a failed TCP write.
+  {
+    StubClient client;
+    WebRespRequestStub req{&client};
+    AsyncAbstractResponse resp;
+    resp._state = RESPONSE_CONTENT;
+    resp.fillResult = RESPONSE_TRY_AGAIN;
+    resp.write_send_buffs(&req, 0, 0);
+    assert(client.rxTimeout == 0);
   }
 
   // 4) Content send with payloadlen > 0 updates _in_flight and decrements credit safely

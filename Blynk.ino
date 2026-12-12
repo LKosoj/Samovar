@@ -285,10 +285,10 @@ static void blynk_push_v36() {
 // проверки те же, что в web_command() (WebServer.ino); отказы уходят предупреждением
 // в V26 через SendMsg, т.к. HTTP-кода ответа у Blynk нет.
 // ---------------------------------------------------------------------------
-// queue_pending_flag() - static в WebServer.ino (идёт в склейке .ino ПОСЛЕ этого файла),
-// а автопрототип для функции с аргументом по умолчанию сборщик не вставляет. Объявляем
-// сами без умолчания и зовём с явным bypassBarrier=false.
-static bool queue_pending_flag(volatile bool& flag, bool bypassBarrier);
+// WebServer.ino идёт после Blynk.ino. Для общей очереди Blynk сохраняет ожидание
+// до 50 мс, обработчики HTTP передают 0.
+static bool queue_pending_flag(volatile bool& flag, bool bypassBarrier, TickType_t timeout);
+static bool queue_pending_nbk(const ControlNbkCommand& value, TickType_t timeout);
 
 static inline void report_blynk_refusal(uint8_t virtualPin, const char* reason) {
   String message = "Blynk V";
@@ -445,7 +445,7 @@ static OperationError queue_blynk_i2c_v37(
     pending.relayState = relayState;
     strncpy(pending.cmd, "blynk_relay", sizeof(pending.cmd) - 1);
   }
-  return queue_pending_i2cstepper(pending, operationId);
+  return queue_pending_i2cstepper(pending, operationId, pdMS_TO_TICKS(50));
 }
 
 // ШИМ насоса воды 0..1023 (= /command watert).
@@ -485,7 +485,7 @@ BLYNK_WRITE(V29) {
     report_blynk_refusal(29, "POWER_OFF");
     return;
   }
-  if (!queue_pending_nbk(nbkCommand)) {
+  if (!queue_pending_nbk(nbkCommand, pdMS_TO_TICKS(50))) {
     report_blynk_refusal(29, "BUSY");
   }
 }
@@ -511,7 +511,7 @@ BLYNK_WRITE(V30) {
     report_blynk_refusal(30, "NO_SETPOINT");
     return;
   }
-  if (!queue_pending_flag(pending_water_auto_flag, false)) {
+  if (!queue_pending_flag(pending_water_auto_flag, false, pdMS_TO_TICKS(50))) {
     report_blynk_refusal(30, "BUSY");
   }
 #endif
@@ -531,7 +531,7 @@ BLYNK_WRITE(V31) {
     report_blynk_refusal(31, "POWER_OFF");
     return;
   }
-  if (!queue_pending_flag(pending_nbkopt_flag, false)) {
+  if (!queue_pending_flag(pending_nbkopt_flag, false, pdMS_TO_TICKS(50))) {
     report_blynk_refusal(31, "BUSY");
   }
 }

@@ -21,12 +21,9 @@ RECT_WITHDRAWAL) и ОБЯЗАТЕЛЬНО требует SteamSensor.avgTemp >=
 CHANGE_POWER_MODE_STEAM_TEMP - без порога кипение зафиксировалось бы по
 холодной колонне сразу на первом тике после входа в RECT_WITHDRAWAL.
 
-Тест вытаскивает РЕАЛЬНЫЙ if-блок (условие + тело) из alarm.h - находит
-"if (" после собственного маркерного комментария [Б6.4] и балансирует скобки
-условия сам, а тело блока - через extract_braced_block_after (общий помощник).
-Так мутации в условии (не только в теле) реально меняют скомпилированный код,
-а не переписанную в тесте копию.
+Тест компилирует условие и тело блока с вызовом set_boiling() из alarm.h.
 """
+import re
 import subprocess
 import sys
 import tempfile
@@ -36,42 +33,13 @@ from smoke_helpers import I18N_INCLUDE, extract_braced_block_after, extract_func
 
 ROOT = Path(__file__).resolve().parents[1]
 
-ANCHOR_COMMENT = "[Б6.4] Фиксация кипения периодическая"
-
-
-def extract_if_statement(source: str, anchor_comment: str) -> str:
-    """Возвращает "if (COND) { BODY }" как есть в alarm.h: ищет "if (" после
-    anchor_comment, сам балансирует скобки УСЛОВИЯ (в нём же есть вложенные
-    скобки), а тело блока берёт через extract_braced_block_after - тем же
-    способом, что и остальные тесты в tools/.
-
-    ВАЖНО: source обязан быть НЕ прогнан через strip_cpp_comments() целиком -
-    anchor_comment сам является комментарием и был бы вырезан. Комментарии
-    внутри извлекаемых условия/тела extract_braced_block_after снимает сама
-    (она комментарии/строки отслеживает по ходу сканирования, не требуя
-    предварительной зачистки всего файла)."""
-    anchor_idx = source.find(anchor_comment)
-    if anchor_idx < 0:
-        raise ValueError(f"anchor comment not found: {anchor_comment}")
-    if_idx = source.find("if (", anchor_idx)
-    if if_idx < 0:
-        raise ValueError("if( not found after anchor comment")
-    paren_start = if_idx + len("if (") - 1  # индекс открывающей '('
-    depth = 0
-    cond_end = -1
-    for index in range(paren_start, len(source)):
-        if source[index] == "(":
-            depth += 1
-        elif source[index] == ")":
-            depth -= 1
-            if depth == 0:
-                cond_end = index
-                break
-    if cond_end < 0:
-        raise ValueError("if condition is not closed")
-    condition = source[if_idx + len("if ("):cond_end]
-    body, _ = extract_braced_block_after(source, "{", offset=cond_end)
-    return f"if ({condition}) {{\n{body}\n}}"
+def extract_boiling_block(source: str) -> str:
+    alarm = extract_function_body(source, "void check_alarm()")
+    match = re.search(r"\bif\s*\([^{};]*\)\s*\{\s*set_boiling\s*\(", alarm)
+    if not match:
+        raise ValueError("check_alarm: conditional set_boiling call not found")
+    _, end = extract_braced_block_after(alarm, "{", match.start())
+    return alarm[match.start():end]
 
 
 PRELUDE = I18N_INCLUDE + r'''
@@ -234,7 +202,7 @@ def main() -> int:
     try:
         alarm_source = (ROOT / "alarm.h").read_text(encoding="utf-8")
         logic_source = (ROOT / "logic.h").read_text(encoding="utf-8")
-        block = extract_if_statement(alarm_source, ANCHOR_COMMENT)
+        block = extract_boiling_block(alarm_source)
         valid_body = extract_function_body(
             logic_source, "inline bool alcohol_estimate_valid"
         )

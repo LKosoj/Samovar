@@ -98,7 +98,7 @@ require_ordered_tokens(
         "pendingCmd.motion = motion;",
         "OperationId operationId = 0;",
         "queue_pending_i2cstepper(",
-        "pendingCmd, operationId)",
+        "pendingCmd, operationId, 0)",
         "send_operation_accepted(request, operationId);",
     ],
     errors,

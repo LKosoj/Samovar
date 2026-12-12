@@ -6,6 +6,8 @@
   "get('lang') === 'en' ? 'en' : 'ru'": "get('lang') === 'en' ? 'en' : 'es'"
  },
  "segments": {
+  "Превышено время ожидания ответа": "Tiempo de espera de respuesta agotado",
+  "Превышено время ожидания данных пивоварения": "Tiempo de espera agotado al cargar datos de elaboración",
   "Отключить звук": "Silenciar alarma",
   "Устройство занято. Команда не принята": "Dispositivo ocupado. Comando no aceptado",
   "Команда проигнорирована": "Comando ignorado",

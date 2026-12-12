@@ -125,7 +125,7 @@ handler_contracts = {
             "if (!result.ok())",
             "report_blynk_numeric_error(29, result);",
             'report_blynk_refusal(29, "POWER_OFF");',
-            "queue_pending_nbk(nbkCommand)",
+            "queue_pending_nbk(nbkCommand, pdMS_TO_TICKS(50))",
         ],
         ("queue_pending_nbk(",),
     ),
@@ -138,7 +138,7 @@ handler_contracts = {
             "report_blynk_numeric_error(30, result);",
             'report_blynk_refusal(30, "NOT_RUNNING");',
             'report_blynk_refusal(30, "NO_SETPOINT");',
-            "queue_pending_flag(pending_water_auto_flag, false)",
+            "queue_pending_flag(pending_water_auto_flag, false, pdMS_TO_TICKS(50))",
         ],
         ("queue_pending_flag(",),
     ),
@@ -150,7 +150,7 @@ handler_contracts = {
             "if (!result.ok())",
             "report_blynk_numeric_error(31, result);",
             'report_blynk_refusal(31, "POWER_OFF");',
-            "queue_pending_flag(pending_nbkopt_flag, false)",
+            "queue_pending_flag(pending_nbkopt_flag, false, pdMS_TO_TICKS(50))",
         ],
         ("queue_pending_flag(",),
     ),
@@ -198,9 +198,8 @@ refusal_body = function_body(blynk, "static inline void report_blynk_refusal(uin
 if "SendMsg(message, WARNING_MSG);" not in refusal_body:
     errors.append("report_blynk_refusal must deliver the reason via SendMsg(..., WARNING_MSG)")
 
-# queue_pending_flag static в WebServer.ino с аргументом по умолчанию - автопрототипа
-# не будет, нужно своё объявление без умолчания.
-if "static bool queue_pending_flag(volatile bool& flag, bool bypassBarrier);" not in blynk:
+# В Blynk ожидание блокировки задаётся явно.
+if "static bool queue_pending_flag(volatile bool& flag, bool bypassBarrier, TickType_t timeout);" not in blynk:
     errors.append("Blynk.ino misses forward declaration of queue_pending_flag without default argument")
 
 # --- буфер отправки Blynk ------------------------------------------------------

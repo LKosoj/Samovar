@@ -117,17 +117,13 @@ async function updateColumnParams() {
   });
   if (!diam) return null;
   try {
-    const response = await fetch(
+    const data = await SamovarApp.requestWithTimeout(
       '/ajax_col_params?mat=' + encodeURIComponent(material.text) +
-      '&diam=' + encodeURIComponent(diam.text)
+      '&diam=' + encodeURIComponent(diam.text), {}, async function (response) {
+        if (!response.ok) throw new Error(await SamovarApp.responseErrorText(response, 'Параметры колонны не загружены'));
+        return response.json();
+      }
     );
-    if (!response.ok) {
-      SamovarApp.showRequestError(
-        await SamovarApp.responseErrorText(response, 'Параметры колонны не загружены')
-      );
-      return null;
-    }
-    const data = await response.json();
     columnParams = data;
     if (displayColumnParams()) SamovarApp.clearRequestError();
     return data;
@@ -651,9 +647,10 @@ async function getProgramFromFile(selectObject, options){
     return false;
   }
   try {
-    var response = await fetch(fn);
-    if (!response.ok) throw new Error(response.status + ': ' + (response.statusText || 'ошибка HTTP'));
-    var data = await response.text();
+    var data = await SamovarApp.requestWithTimeout(fn, {}, async function (response) {
+      if (!response.ok) throw new Error(response.status + ': ' + (response.statusText || 'ошибка HTTP'));
+      return response.text();
+    });
     var parsed = parseProgramFileText(data);
     var err = validateProgramFileText(data);
     if (err) throw new Error(err);

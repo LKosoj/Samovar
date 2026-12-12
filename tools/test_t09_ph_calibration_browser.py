@@ -32,15 +32,17 @@ BROWSER_TEST = r'''async page => {
     cheeseCoolingScheme:"pump"
   })}));
   await page.route("**/ajax?messageCursor=*", route => route.fulfill({status:200, contentType:"application/json", body:JSON.stringify({
-    latestMessageSequence:0, heaterAlarmLatched:0, heaterAlarmReason:"", CheesePhRaw:100,
+    sessionId:0, latestMessageSequence:0, heaterAlarmLatched:0, heaterAlarmReason:"", CheesePhRaw:100,
     CheesePhRawValid:1, CheesePh:7.3, CheesePhValid:1
   })}));
   await page.route("**/save", async route => {
     posts.push(await route.request().postData());
     await route.fulfill({status:202, contentType:"application/json", body:JSON.stringify({
-      ok:true, err:"", program:"", operationId:1, state:"queued", error:"none"
+      operationId:1, state:"queued", error:"none"
     })});
   });
+  await page.route("**/ajax?operationId=1", route => route.fulfill({status:200, contentType:"application/json",
+    body:JSON.stringify({operationId:1,state:'succeeded',error:'none'})}));
   await page.goto(baseUrl + "/calibrate_ph.htm", {waitUntil:"load"});
   await page.waitForFunction(() => window.phAvailable === true);
   const result = await page.evaluate(async () => {
@@ -74,6 +76,30 @@ BROWSER_TEST = r'''async page => {
   if (result.zeroSave || posts.length !== 0) {
     throw new Error("zero pH slope must not POST /save: " + JSON.stringify({result, posts}));
   }
+  const timeout = await page.evaluate(async () => {
+    const originalFetch = window.fetch, originalSetTimeout = window.setTimeout;
+    try {
+      window.setTimeout = (fn, delay) => originalSetTimeout(fn, delay === 8000 ? 20 : delay);
+      let attempts = 0;
+      window.fetch = async (url, options) => {
+        if (url !== '/save') return originalFetch(url, options);
+        attempts++;
+        if (attempts === 1) return {ok:true,status:202,json:() => new Promise((resolve, reject) => {
+          options.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+        })};
+        return originalFetch(url, options);
+      };
+      document.getElementById('CheesePhSlope').value = '0.02';
+      document.getElementById('CheesePhOffset').value = '2';
+      const first = await savePhCalibration();
+      const message = document.getElementById('phStatus').textContent;
+      const enabled = !document.getElementById('savePh').disabled;
+      const second = await savePhCalibration();
+      return {first,message,enabled,second,attempts};
+    } finally { window.fetch = originalFetch; window.setTimeout = originalSetTimeout; }
+  });
+  if (timeout.first || !timeout.enabled || !timeout.message.includes('Превышено время ожидания ответа') || !timeout.second || timeout.attempts !== 2 || posts.length !== 1)
+    throw new Error('pH save body timeout or retry failed: ' + JSON.stringify(timeout));
   return result;
 }'''
 

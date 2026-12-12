@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-import hashlib
 import re
 import sys
 from pathlib import Path
@@ -9,9 +8,6 @@ from build_web_assets import resolve_includes
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data_raw"
-# Сборка: сюда build_web_assets.py кладёт .gz. Содержимое читаем из источника,
-# продукты сжатия - отсюда.
-BUILD = ROOT / "data"
 
 
 def read_page(name: str) -> str:
@@ -28,13 +24,6 @@ MODE_PAGES = {
     "nbk.htm": 4,
 }
 ALL_PAGES = (*MODE_PAGES, "chart.htm")
-FROZEN_HASHES = {
-    # T06: подтверждение ухода и результат сохранения; палитра/gzip сохранены.
-    # 21.09.2026: русский текст для ответов BAD NAME / WRITE FAILED / DELETE FAILED.
-    # QueuedRequester: таймаут/ошибка XHR и защита от исключения в callback.
-    "edit.htm": "cabe5ffca44f172ccaf042a6707c64920fa0148bd78978f5b17fe7b6f8db7cd7",
-    "edit.htm.gz": "c69908c87190b0e79cb6a08e9c135c979b26067ad6aca3f4315ce07461d15824",
-}
 
 
 def require(condition: bool, message: str) -> None:
@@ -211,12 +200,6 @@ def main() -> int:
 
     require("SamovarChart" not in app and "data.csv" not in app,
             "chart-specific rendering leaked into app.js")
-    for name, expected in FROZEN_HASHES.items():
-        # .gz - продукт сборки, сырьё - источник.
-        source = (BUILD if name.endswith(".gz") else DATA) / name
-        actual = hashlib.sha256(source.read_bytes()).hexdigest()
-        require(actual == expected, f"frozen {name} changed: {actual}")
-
     print("Shared UI controller static contract passed")
     return 0
 

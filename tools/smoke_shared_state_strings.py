@@ -175,7 +175,7 @@ if web_text:
             "queue_profile_operation copies validated POD under pending lock",
             queue_body,
             [
-                "PendingCommandLockGuard guard;",
+                "PendingCommandLockGuard guard(0);",
                 "operation_store_reserve_locked(",
                 "reset_profile_operation_slot();",
                 "active_profile_operation.program = *programDraft;",

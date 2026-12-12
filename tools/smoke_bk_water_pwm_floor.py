@@ -87,7 +87,7 @@ def main() -> int:
                 "waterPwm < PWM_LOW_VALUE * 10",
                 'send_web_command_response(request, 409, "PWM_TOO_LOW")',
                 "return;",
-                "queue_pending_value(pending_water_temp_flag, pending_water_temp_value, waterPwm)",
+                "queue_pending_value(pending_water_temp_flag, pending_water_temp_value, waterPwm, 0)",
             ],
             errors,
         )
@@ -115,7 +115,7 @@ def main() -> int:
                     "/command watert floor-check body still queues the pending value"
                 )
             after_floor_check = watert_body[floor_if_end:]
-            if "queue_pending_value(pending_water_temp_flag, pending_water_temp_value, waterPwm)" not in after_floor_check:
+            if "queue_pending_value(pending_water_temp_flag, pending_water_temp_value, waterPwm, 0)" not in after_floor_check:
                 errors.append(
                     "/command watert queues pending value before/without the floor check "
                     "(порог должен быть безусловной проверкой ДО постановки в очередь)"

@@ -7,6 +7,8 @@
   ".toFixed(1).replace('.', ',')": ".toFixed(1)"
  },
  "segments": {
+  "Превышено время ожидания ответа": "Timed out waiting for a response",
+  "Превышено время ожидания данных пивоварения": "Timed out while loading brewing data",
   "Отключить звук": "Mute alarm",
   "Устройство занято. Команда не принята": "Device busy. Command not accepted",
   "Команда проигнорирована": "Command ignored",

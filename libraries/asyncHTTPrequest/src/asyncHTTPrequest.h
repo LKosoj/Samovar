@@ -168,6 +168,7 @@ class asyncHTTPrequest {
 
     int16_t         _HTTPcode;                  // HTTP response code or (negative) exception code
     bool            _chunked;                   // Processing chunked response
+    enum ChunkState { chunkData, chunkTrailers, chunkComplete } _chunkFinal;
     bool            _debug;                     // Debug state
     uint32_t        _timeout;                   // Default or user overide RxTimeout in seconds
     uint32_t        _lastActivity;              // Time of last activity 
@@ -204,7 +205,7 @@ class asyncHTTPrequest {
     bool        _buildRequest();
     bool        _parseURL(const char*);
     bool        _parseURL(String);
-    void        _processChunks();
+    bool        _processChunks();
     bool        _connect();
     size_t      _send();
     void        _setReadyState(readyStates);

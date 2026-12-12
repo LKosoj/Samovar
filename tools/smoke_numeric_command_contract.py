@@ -80,11 +80,11 @@ require_ordered_tokens(
     errors,
 )
 for token in [
-    "queue_pending_value(pending_mixer_flag, pending_mixer_on, boolValue)",
-    "queue_pending_nbk(nbkCommand)",
-    "queue_pending_value(pending_water_temp_flag, pending_water_temp_value, waterPwm)",
-    "queue_pending_value(pending_pump_speed_flag, pending_pump_speed_steps, pumpSpeedSteps)",
-    "queue_pending_value(pending_voltage_flag, pending_voltage_value, voltage)",
+    "queue_pending_value(pending_mixer_flag, pending_mixer_on, boolValue, 0)",
+    "queue_pending_nbk(nbkCommand, 0)",
+    "queue_pending_value(pending_water_temp_flag, pending_water_temp_value, waterPwm, 0)",
+    "queue_pending_value(pending_pump_speed_flag, pending_pump_speed_steps, pumpSpeedSteps, 0)",
+    "queue_pending_value(pending_voltage_flag, pending_voltage_value, voltage, 0)",
 ]:
     if token not in command_body:
         errors.append(f"typed command queue missing: {token}")

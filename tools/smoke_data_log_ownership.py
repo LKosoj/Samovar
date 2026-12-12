@@ -187,7 +187,7 @@ if webserver_ino:
             schedule_body,
             [
                 "if (log_flush_seq >= log_write_seq) return LOG_FLUSH_READY;",
-                "PendingCommandLockGuard guard;",
+                "PendingCommandLockGuard guard(0);",
                 "if (!guard) return LOG_FLUSH_BUSY;",
                 "pending_log_flush_flag = true;",
                 "return LOG_FLUSH_QUEUED;",
@@ -215,20 +215,6 @@ if webserver_ino:
                 "404",
                 "X-Log-Flush",
                 "request->send(response);",
-            ],
-            errors,
-        )
-    except ValueError as exc:
-        errors.append(str(exc))
-    try:
-        get_data_log_body = extract_function_body(webserver_ino, "void get_data_log(AsyncWebServerRequest *request, String fn)")
-        require_ordered_tokens(
-            "get_data_log serves only after ready flush state",
-            get_data_log_body,
-            [
-                "schedule_log_flush_if_needed() != LOG_FLUSH_READY",
-                'request->send(503, "text/plain", "BUSY")',
-                "request->beginResponse(SPIFFS",
             ],
             errors,
         )

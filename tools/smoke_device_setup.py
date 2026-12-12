@@ -114,7 +114,7 @@ static bool apply_save_ds_addr_arg(SaveRequest* request, const char* name,
 }
 static bool pending_stop_self_test_flag = false, queueAvailable = true, queueIdle = true;
 static SamovarCommands queuedCommand = SAMOVAR_NONE;
-bool queue_pending_flag(bool& flag) { if (!queueAvailable) return false; flag = true; return true; }
+bool queue_pending_flag(bool& flag, bool bypass, int timeout) { if (bypass || timeout != 0) std::abort(); if (!queueAvailable) return false; flag = true; return true; }
 bool queue_samovar_command(SamovarCommands command) {
   if (!queueAvailable) return false;
   queuedCommand = command;

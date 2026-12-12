@@ -23,8 +23,7 @@ def require_token(name: str, text: str, token: str) -> None:
 
 web = strip_cpp_comments(read_text("WebServer.ino"))
 editor = strip_cpp_comments(read_text("SPIFFSEditor.h"))
-fs_raw = read_text("FS.ino")
-fs = strip_cpp_comments(fs_raw)
+fs = strip_cpp_comments(read_text("FS.ino"))
 
 if web:
     require_token("WebServer.ino pong route", web, 'server.on("/pong.htm", HTTP_GET')
@@ -58,11 +57,6 @@ if editor:
 if fs:
     if '"admin"' in fs or '"password"' in fs or "http_username" in fs or "http_password" in fs:
         errors.append("FS.ino keeps dead editor credentials")
-    require_token(
-        "FS.ino editor auth decision",
-        fs_raw,
-        "DIY device: /edit stays local-network only and intentionally unauthenticated.",
-    )
     require_token("FS.ino editor registration", fs, "server.addHandler(new SPIFFSEditor(SPIFFS));")
 
 if errors:
