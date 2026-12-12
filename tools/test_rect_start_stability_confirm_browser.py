@@ -206,6 +206,8 @@ BROWSER_TEST = r'''async page => {
     const style = getComputedStyle(document.getElementById(id));
     return [style.backgroundColor, style.color, style.borderTopColor];
   }));
+  currentFixture = {...currentFixture, SamovarStatusInt:10};
+  await page.waitForFunction(() => !document.getElementById('pause').disabled);
   const activeColors = await actionColors();
   currentFixture = {...currentFixture, PowerOn:0, WthdrwlStatus:0};
   await page.waitForFunction(() => ['start','pause','reset'].every(id => document.getElementById(id).disabled));
@@ -220,6 +222,17 @@ BROWSER_TEST = r'''async page => {
 
   expect(JSON.stringify(await actionColors()) === JSON.stringify(activeColors),
     'active colors did not return after heating resumed');
+
+  for (const [status, pause, allowed] of [[10,0,true],[15,0,false],[15,1,true],[50,0,false]]) {
+    currentFixture = {...currentFixture, SamovarStatusInt:status, PauseOn:pause};
+    await page.evaluate(data => renderTelemetry(data), currentFixture);
+    expect(await page.locator('#pause').isDisabled() !== allowed, 'pause state is wrong: ' + status + '/' + pause);
+  }
+  for (const mode of [5,6]) {
+    await page.evaluate(([mode,data]) => { IndexMode = mode; renderTelemetry(data); }, [mode,currentFixture]);
+    expect(await page.locator('#start').isDisabled(), 'general start was offered in mode ' + mode);
+  }
+  await page.evaluate(() => { IndexMode = 0; });
 
   // В другой вкладке режим сменился на пиво. Контроллер отдаёт beer.htm по тому же /index.htm.
   const beer = await (await page.request.get(baseUrl + '/beer.htm')).text();

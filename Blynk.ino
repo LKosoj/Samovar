@@ -94,15 +94,24 @@ BLYNK_WRITE(V18) {
 
 BLYNK_WRITE(V12) {
   if (mode_switch_in_progress()) return;
-  bool state = false;
-  NumericParseResult result = parse_exact_bool(param.asStr(), state);
+  const char* value = param.asStr();
+  const SAMOVAR_MODE mode = Samovar_Mode;
+  // Старый клиент присылает 0/1, новый привязывает переход к показанному режиму.
+  const bool tagged = value && value[0] == '1' && value[1] == ':' &&
+                      value[2] >= '0' && value[2] <= '7' && value[3] == '\0';
+  if (tagged && value[2] - '0' != mode) {
+    report_blynk_refusal(12, "MODE_MISMATCH");
+    return;
+  }
+  bool state = tagged;
+  NumericParseResult result = tagged ? numeric_parse_result(NUMERIC_PARSE_OK) : parse_exact_bool(value, state);
   if (!result.ok()) {
     report_blynk_numeric_error(12, result);
     return;
   }
   if (!PowerOn) return;
   if (state) {
-    SamovarCommands command = mode_start_command(Samovar_Mode);
+    SamovarCommands command = mode_start_command(mode);
     if (!queue_samovar_command(command)) {
       SendMsg(TR(BLYNK_QUEUE_BUSY_V12, "Очередь команд занята: команда Blynk V12 не поставлена"), WARNING_MSG);
     }
@@ -163,6 +172,7 @@ static void write_blynk_mode_json(Print& out, const AjaxTelemetrySnapshot& s) {
   jsonFieldRaw(out, first, "rb", s.rebootBootId);
   jsonFieldRaw(out, first, "ra", s.rebootAllowed ? "true" : "false");
   jsonFieldRaw(out, first, "st", s.statusInt);
+  jsonFieldRaw(out, first, "it", s.invalidTemps);
   jsonFieldRaw(out, first, "pn", s.programIndex + 1);
   jsonFieldRaw(out, first, "cap", s.currentCapacity);
   jsonFieldString(out, first, "pt", s.programType);
@@ -595,7 +605,7 @@ static bool s_blynkPushResendAll = true;
 // format_log_base_fields() (FS.ino): Crt "MM-DD HH:MM:SS" (14) + 4 датчика по
 // format_float(,3) "-99999.000" (","+10=11 каждый, 44) + давление format_float(,2)
 // "-99999.00" (","+9=10) + WRITE_PROGNUM_IN_LOG "," + (programNum+1) до 3 цифр (4) = 72;
-// format_v34_tail_fields() (Samovar.ino), 18 полей через format_float с клампом ±99999
+// format_v34_tail_fields() (Samovar.ino), 19 полей через format_float с клампом ±99999
 // (current_power_volt теперь тоже - см. фикс WARNING [Samovar.ino:759]): 9 float-полей на
 // 2-3 знака по 10-11 байт (ACPSensor.avgTemp 11, ActualVolumePerHour 11,
 // current_power_volt 10, WFflowRate 10, get_alcohol 10, get_steam_alcohol 10,
@@ -604,7 +614,7 @@ static bool s_blynkPushResendAll = true;
 // + col_height format_float(,2) (10) + col_diameter format_float(,1) (","+8=9)
 // + heat_loss константа "0" (","+1=2) + program_type 0-1 символ (2)
 // + mode (int)Samovar_Mode 0-7 (","+1=2, с запасом до 2 цифр - 3) = 139.
-// Итого 20+72+139 = 231 байт. Буфер 288 - запас ~55 байт сверх расчётного максимума.
+// Маска недостоверных температур 0..31 ещё 3 байта. Итого 20+72+139+3 = 234 байта. Буфер 288 - запас ~53 байт сверх расчётного максимума.
 static portMUX_TYPE s_blynkLogLineMux = portMUX_INITIALIZER_UNLOCKED;
 static char s_pendingV34Line[288];
 // Ручной прототип: автопрототип Arduino IDE встал бы выше s_pendingV34Line.

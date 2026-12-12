@@ -345,6 +345,18 @@
       reader.readAsText(file, 'UTF-8');
     }
 
+    var flocPending = null;
+    function nextCheeseStage() {
+      var start = document.getElementById('start');
+      if (start.disabled || !confirm(start.value + '?')) return;
+      if (start.dataset.floc === '1') {
+        // Разрешаем повтор только после свежего опроса, даже если связь пропала.
+        flocPending = Date.now() + 15000;
+        start.disabled = true;
+      }
+      SamovarApp.sendCommand('start=1');
+    }
+
     function renderTelemetry(data) {
       document.getElementById('crnt_tm').textContent = data.crnt_tm || '';
       document.getElementById('version').textContent = data.version || '';
@@ -382,8 +394,14 @@
       document.getElementById('stageLineOf').textContent = document.getElementById('stageNumber').textContent;
       document.getElementById('stageLineName').textContent = current ? CHEESE_TYPES[current[0]].name : '—';
       document.getElementById('stageNext').textContent = nextCheeseName(data, acceptedRows);
-      document.getElementById('start').value = manualConfirmationRequired(current) ? 'Подтвердить' : 'Следующий этап';
+      var fixing = flocActive && data.CheeseFlocFixed === false;
+      if (data.CheeseFlocActive === false || (flocActive && data.CheeseFlocFixed === true) ||
+          (fixing && flocPending && Date.now() >= flocPending)) flocPending = null;
+      var start = document.getElementById('start');
+      start.dataset.floc = fixing ? '1' : '0';
+      start.value = fixing ? 'Зафиксировать начало свёртывания' : (manualConfirmationRequired(current) ? 'Подтвердить' : 'Следующий этап');
       HeaterPowerOn = Number(data.PowerOn) === 1;
+      start.disabled = !HeaterPowerOn || !!flocPending;
       document.getElementById('power').value = HeaterPowerOn ? 'Остановить сыроварение' : 'Начать сыроварение';
       SamovarApp.renderUiDetails(data);
     }
@@ -451,7 +469,7 @@
     }
 
     function nextCheeseName(data, rows) {
-      var index = Number(data.ProgramNum);
+      var index = data.ui ? data.ui.n - 1 : Number(data.ProgramNum);
       if (!Number.isInteger(index) || index < 0 || index >= rows.length) return '—';
       return CHEESE_TYPES[rows[index][0]].name;
     }
@@ -499,7 +517,7 @@
             <h2>Действия</h2>
             <div class="actions">
               <input type="button" id="power" class="button" value="Начать сыроварение" onclick="if(HeaterPowerOn &amp;&amp; !confirm('Остановить сыроварение?')) return false; SamovarApp.sendCommand('power=' + (HeaterPowerOn ? '0' : '1'))">
-              <input type="button" id="start" class="button primary" value="Следующий этап" onclick="if(confirm(this.value + '?')) SamovarApp.sendCommand('start=1')">
+              <input type="button" id="start" class="button primary" value="Следующий этап" onclick="nextCheeseStage()">
               <div class="btn-row">
                 <input type="button" id="chart" class="button secondary" value="График" onclick="if (SamovarApp.confirmLeave()) location.href='/chart.htm'">
               </div>

@@ -57,7 +57,7 @@ handler_contracts = {
         "set_pump_speed(stepSpeed, true, true, UI_CONTROL_SOURCE_MANUAL);",
     ],
     "BLYNK_WRITE(V12)": [
-        "parse_exact_bool(param.asStr(), state)",
+        "report_blynk_refusal(12, ", "parse_exact_bool(value, state)",
         "if (!result.ok())",
         "report_blynk_numeric_error(12, result);",
         "if (!PowerOn) return;",

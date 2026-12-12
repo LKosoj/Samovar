@@ -49,7 +49,7 @@ BROWSER_TEST = r'''async page => {
 
   page.on("pageerror", error => errors.push(error.message));
   await page.route("**/ui-bootstrap", route => route.fulfill({status: 200, contentType: "application/json", body: JSON.stringify(__BOOTSTRAP__)}));
-  await page.route("**/ajax?messageCursor=*", route => route.fulfill({status: 200, contentType: "application/json", body: JSON.stringify(telemetry(101, "A-poll", 71))}));
+  await page.route("**/ajax?messageCursor=*", async route => route.fulfill({status: 200, contentType: "application/json", body: JSON.stringify(telemetry(await page.evaluate(() => chartSessionId ?? 101), "poll", 71))}));
   await page.route("**/data.csv", async route => {
     csvRequests += 1;
     if (firstCsvBusy) {
@@ -91,7 +91,7 @@ BROWSER_TEST = r'''async page => {
     const originalFetch = window.fetch;
     window.fetch = async function () {
       const response = await originalFetch.apply(this, arguments);
-      if (!window.__delayNextCsvText) return response;
+      if (!window.__delayNextCsvText || !response.url.endsWith("/data.csv")) return response;
       window.__delayNextCsvText = false;
       const originalText = response.text.bind(response);
       response.text = function () {
@@ -105,7 +105,7 @@ BROWSER_TEST = r'''async page => {
     };
   });
   try {
-    await page.waitForFunction(() => chart && chart.rows.length === 1, null, {timeout: 10000});
+    await page.waitForFunction(() => chart && chart.rows.length === 1 && !document.body.inert, null, {timeout: 10000});
   } catch (error) {
     throw new Error("initial CSV after 503 did not load: " + JSON.stringify(await page.evaluate(() => ({
       chart: !!chart, rows: chart ? chart.rows.length : -1, status: chart ? chart.status.textContent : ""
@@ -206,6 +206,16 @@ BROWSER_TEST = r'''async page => {
     throw new Error("manual network retry must restore session completion before AJAX points");
   }
   if (csvRequests < 8) throw new Error("expected retries, visible reload, session reloads, and manual retries: " + csvRequests);
+  await page.evaluate(() => {
+    chart.setAutoRefresh(true);
+    for (const [invalidTemps, expected] of [[1,[null,72,23,84]], [10,[71,null,23,null]], [0,[71,72,23,84]]]) {
+      chart.appendAjaxPoint({crnt_tm: 'gap-' + invalidTemps, invalidTemps, SteamTemp:71, PipeTemp:72, WaterTemp:23, TankTemp:84});
+      const {Steam,Pipe,Water,Tank} = chart.rows.at(-1);
+      if (JSON.stringify([Steam,Pipe,Water,Tank]) !== JSON.stringify(expected)) {
+        throw new Error("invalid temperature was plotted or valid channel lost, mask " + invalidTemps);
+      }
+    }
+  });
   if (errors.length) throw new Error(errors.join("\n"));
   return {requests: csvRequests, rows: finalRows};
 }'''

@@ -212,6 +212,9 @@
 
           SamovarApp.renderTelemetryCommon(myObj);
           SamovarApp.renderI2cPumpStatus(myObj);
+          var manualLocked = Number(myObj.SamovarStatusInt) === 4000 && Number(myObj.WthdrwlStatus) >= 4001 && (myObj.PrgType === 'O' || myObj.PrgType === 'W');
+          ['pmmn', 'pmpl', 'Send_speed', 'Set_speed', 'SetVoltage', 'Voltage'].forEach(function(id) { document.getElementById(id).disabled = manualLocked || Number(myObj.PowerOn) !== 1; });
+          document.getElementById('nbkOptimal').disabled = Number(myObj.PowerOn) !== 1 || Number(myObj.SamovarStatusInt) !== 4000 || (myObj.PrgType !== 'S' && myObj.PrgType !== 'W');
           if (myObj.PowerOn == 1) {
             document.getElementById('power').value = 'Выключить нагрев';
             document.getElementById('power').style.backgroundColor = SamovarApp.cssVar('--state-danger-bg');
@@ -474,7 +477,7 @@
           Скорость:&nbsp;<span id="opt_ISspd" style="font-weight: bold;"></span>&nbsp;л/ч&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
           <span id="opt_PwrLabel"></span>:&nbsp;<span id="opt_power_volt" style="font-weight: bold;"></span>&nbsp;<span id='opt_power_unit'></span>
         </div>
-        <button type="button" class="button" onclick="setOptimal()">Установить как оптимальные</button>
+        <button type="button" id="nbkOptimal" class="button" onclick="setOptimal()">Установить как оптимальные</button>
       </div>
 <!--#include flowsensor_readout.htm-->
 <!--#include lua_field.htm-->

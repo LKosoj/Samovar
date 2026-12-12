@@ -1007,6 +1007,12 @@ static float reported_withdrawal_rate() {
 
 // Хвостовые 18 полей строки лога (14-24 из 25), общие для активного процесса
 // (tick_publish_log_line, ниже) и для простоя (build_idle_v34_line(), FS.ino, V34 раз в 5 с).
+static uint8_t invalid_temperature_mask() {
+  return (!sensor_valid(SteamSensor) ? 1 : 0) |
+      (!sensor_valid(PipeSensor) ? 2 : 0) | (!sensor_valid(WaterSensor) ? 4 : 0) |
+      (!sensor_valid(TankSensor) ? 8 : 0) | (!sensor_valid(ACPSensor) ? 16 : 0);
+}
+
 // Не принимает параметров, не пишет CalculatedTargetFR - единственный писатель этой глобали
 // остаётся tick_publish_log_line() (SysTicker); в простое читается последнее посчитанное
 // значение как есть (пересчёт по формуле vaporSpeed/ActualVolumePerHour в простое не имеет
@@ -1055,6 +1061,7 @@ static String format_v34_tail_fields() {
 
   // Режим работы: 0=ректификация, 1=дистилляция, 2=пиво, 3=БК, 4=НБК, 5=сувид, 6=Lua
   s += ","; s += String((int)Samovar_Mode); // 24: mode
+  s += ","; s += String(invalid_temperature_mask()); // 25: недостоверные температуры
   return s;
 }
 
@@ -5417,9 +5424,7 @@ static RuntimeAjaxSnapshotResult captureAjaxTelemetrySnapshot(
   snapshot.waterTemp = WaterSensor.avgTemp;
   snapshot.tankTemp = TankSensor.avgTemp;
   snapshot.acpTemp = ACPSensor.avgTemp;
-  snapshot.invalidTemps = (!sensor_valid(SteamSensor) ? 1 : 0) |
-      (!sensor_valid(PipeSensor) ? 2 : 0) | (!sensor_valid(WaterSensor) ? 4 : 0) |
-      (!sensor_valid(TankSensor) ? 8 : 0) | (!sensor_valid(ACPSensor) ? 16 : 0);
+  snapshot.invalidTemps = invalid_temperature_mask();
   snapshot.cheesePhRaw = cheese_ph_raw();
   snapshot.cheesePh = cheese_ph_value();
   snapshot.cheesePhValid = cheese_ph_valid();

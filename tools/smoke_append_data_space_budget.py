@@ -10,7 +10,7 @@
 блок уборки был ПОСЛЕ него и тоже не выполнялся.
 
 Теперь enforce_data_log_free_space_budget() вызывается ПЕРВЫМ действием внутри
-"if (changedField > 0)" - до захвата лока, до проверки файла, до самой записи - поэтому
+"if (changed)" - до захвата лока, до проверки файла, до самой записи - поэтому
 уборка/предупреждение срабатывают независимо от исхода записи. Условие успеха записи
 тоже ужесточено: println(const String&) ядра ESP32 = print(s) (s.length() байт) +
 println() ("\r\n", 2 байта), так что полный успех - это written == str.length() + 2,
@@ -55,6 +55,7 @@ BASE_FIELDS_SIGNATURE = (
 )
 
 HARNESS_TEMPLATE = r'''
+#include <math.h>
 #include <cstdint>
 #include <cstdio>
 #include <iostream>
@@ -97,7 +98,9 @@ enum MESSAGE_TYPE { ALARM_MSG = 0, WARNING_MSG = 1, NOTIFY_MSG = 2 };
 struct DSSensor {
   float avgTemp = 0.0f;
   float LogPrevTemp = 0.0f;
+  bool valid = true;
 };
+bool sensor_valid(const DSSensor& sensor) { return sensor.valid; }
 
 static const uint8_t DS_LOGGED_SENSOR_COUNT = 4;
 
@@ -233,7 +236,7 @@ static void reset_fixture() {
 // (а) частичная запись -> append_data() вернул "" и LogPrevTemp НЕ обновился.
 static void scenario_a_partial_write() {
   reset_fixture();
-  PipeSensor.avgTemp = 55.5f;  // изменился -> changedField=2, запись пойдёт
+  PipeSensor.avgTemp = 55.5f;  // изменился -> запись пойдёт
   total_byte = 100000;
   used_byte = 0;  // места достаточно - эта проверка не о пороге, а об условии успеха записи
   fileToAppend.simulate_partial_write = true;
@@ -252,7 +255,7 @@ static void scenario_a_partial_write() {
 // data_old.csv существует -> SPIFFS.remove вызван.
 static void scenario_b_cleanup_between_old_and_new_threshold() {
   reset_fixture();
-  WaterSensor.avgTemp = 33.0f;  // изменился -> changedField=3, запись пойдёт
+  WaterSensor.avgTemp = 33.0f;  // изменился -> запись пойдёт
   total_byte = 100000;
   used_byte = 95000;  // total_byte - used_byte == 5000
   data_old_exists = true;
@@ -271,7 +274,7 @@ static void scenario_b_cleanup_between_old_and_new_threshold() {
 // потому что enforce_data_log_free_space_budget() вызывается ДО попытки записи.
 static void scenario_c_cleanup_even_when_write_fails() {
   reset_fixture();
-  TankSensor.avgTemp = 44.0f;  // изменился -> changedField=4, запись пойдёт
+  TankSensor.avgTemp = 44.0f;  // изменился -> запись пойдёт
   total_byte = 100000;
   used_byte = 99900;  // total_byte - used_byte == 100, меньше любого из порогов
   data_old_exists = true;

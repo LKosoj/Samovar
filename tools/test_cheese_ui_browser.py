@@ -40,7 +40,7 @@ BROWSER_TEST = r'''async page => {
   let programPlan = "success", holdProgramOperation = false, releaseProgramOperation = null;
   const expect = (condition, message) => { if (!condition) throw new Error(message); };
   const telemetry = programNum => ({
-    version:"cheese-test", crnt_tm:"12:00", stm:"00:01", SteamTemp:40, PipeTemp:35,
+    sessionId:101, version:"cheese-test", crnt_tm:"12:00", stm:"00:01", SteamTemp:40, PipeTemp:35,
     WaterTemp:20, TankTemp:31.25, ACPTemp:30, Status:"Дозирование", PrgType:"D",
     ProgramNum:programNum, WthdrwlProgress:25, CheesePh:5.3, CheesePhValid:true,
     CheeseWorkSeconds:75, CheeseTimeoutRemainingSeconds:1725, PowerOn:1,
@@ -226,6 +226,23 @@ BROWSER_TEST = r'''async page => {
   expect(await page.locator("#stageCurrent").textContent() === "31.25", "active F sensor temperature is hidden");
   expect(await page.locator("#stageFlocMeta").textContent() === "Ожидание фиксации, до тайм-аута 0 мин 47 с",
     "F before fixation is not shown");
+  expect(await page.locator("#start").inputValue() === "Зафиксировать начало свёртывания", "F action is not distinct");
+  await page.evaluate(() => { document.getElementById("start").click(); document.getElementById("start").click(); });
+  await page.waitForFunction(() => document.getElementById("start").disabled);
+
+  expect(commands.length === 2, "double click sent more than one F command");
+  const pending = await page.evaluate(data => {
+    const start = document.getElementById("start");
+    const now = Date.now;
+    try {
+      Date.now = () => now() + 16000;
+      renderTelemetry(data);
+      const unknown = start.disabled;
+      renderTelemetry({...data, CheeseFlocActive:true, CheeseFlocFixed:false, CheeseFlocRemainingSeconds:31});
+      return [unknown, start.disabled];
+    } finally { Date.now = now; }
+  }, telemetry(9));
+  expect(pending[0] && !pending[1], "F retry requires a fresh, explicit state after timeout");
   await page.evaluate(data => renderTelemetry(data), {...telemetry(9),
     CheeseFlocActive:true, CheeseFlocFixed:true, CheeseFlocActualSeconds:12,
     CheeseFlocMultiplierMilli:2500, CheeseFlocCutSeconds:30, CheeseFlocRemainingSeconds:18});
@@ -239,7 +256,7 @@ BROWSER_TEST = r'''async page => {
   await page.evaluate(data => renderTelemetry(data), telemetry(8));
   expect(await page.locator("#start").inputValue() === "Подтвердить", "S is not a confirmation");
   await page.locator("#start").click();
-  expect(commands.length === 3, "W and S confirmations did not use the existing next command");
+  expect(commands.length === 4, "W and S confirmations did not use the existing next command");
 
   const exported = await page.evaluate(() => {
     var oldClick = HTMLAnchorElement.prototype.click, href = '';

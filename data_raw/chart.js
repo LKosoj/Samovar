@@ -81,10 +81,10 @@
   function ajaxToRow(data) {
     return normalizeRow({
       Date: data.crnt_tm || new Date().toLocaleTimeString('ru-RU'),
-      Steam: data.SteamTemp,
-      Pipe: data.PipeTemp,
-      Water: data.WaterTemp,
-      Tank: data.TankTemp,
+      Steam: data.invalidTemps & 1 ? null : data.SteamTemp,
+      Pipe: data.invalidTemps & 2 ? null : data.PipeTemp,
+      Water: data.invalidTemps & 4 ? null : data.WaterTemp,
+      Tank: data.invalidTemps & 8 ? null : data.TankTemp,
       Pressure: data.bme_pressure,
       ProgNum: data.ProgramNum
     });
@@ -277,19 +277,25 @@
         const i1 = Math.max(i0 + 1, Math.floor((col + 1) * n / cols));
         let min = Infinity;
         let max = -Infinity;
+        const px = area.left + col + 0.5;
+        function plotRange() {
+          if (!Number.isFinite(min)) return;
+          plotX(px, max);
+          if (max !== min) ctx.lineTo(px, yFromValue(min, bounds, area));
+        }
         for (let i = i0; i < i1 && i < n; i++) {
           const value = rows[i][series.key];
-          if (value === null) continue;
+          if (value === null) {
+            plotRange();
+            started = false;
+            min = Infinity;
+            max = -Infinity;
+            continue;
+          }
           if (value < min) min = value;
           if (value > max) max = value;
         }
-        if (!Number.isFinite(min)) {
-          started = false;
-          continue;
-        }
-        const px = area.left + col + 0.5;
-        plotX(px, max);
-        if (max !== min) ctx.lineTo(px, yFromValue(min, bounds, area));
+        plotRange();
       }
     }
     ctx.stroke();
