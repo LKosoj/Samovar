@@ -12,6 +12,7 @@ SOURCE = (ROOT / "I2CStepper.h").read_text(encoding="utf-8")
 BODY = extract_function_body(SOURCE, "inline void i2c_stepper_note_refresh_failure")
 
 HARNESS = r'''
+#include "I2CStepperV3.h"
 #include <cstdint>
 #include <iostream>
 class String {
@@ -25,31 +26,43 @@ enum { ALARM_MSG = 0 };
 int messages = 0;
 void SendMsg(const String&, int) { messages++; }
 struct I2CStepperDevice { bool present; uint8_t address; };
+I2CStepperDevice i2cSteppers[I2CSTEPPER_V3_ADDRESS_MAX] = {};
+uint8_t i2cStepperLostPumpAddress = 0;
 uint8_t i2cStepperSessionMixerAddress = 0;
 uint8_t i2cStepperSessionPumpAddress = 0;
 @FUNCTION@
 int main() {
-  I2CStepperDevice selected{true, 2};
+  auto& selected = *i2c_stepper_device(2);
+  selected = {true, 2};
   i2cStepperSessionPumpAddress = 2;
   i2c_stepper_note_refresh_failure(selected);
-  if (selected.present || messages != 1) return 1;
+  if (selected.present || messages != 1 || i2cStepperLostPumpAddress != 2) return 1;
   i2c_stepper_note_refresh_failure(selected);
   if (messages != 1) return 2;
   I2CStepperDevice unrelated{true, 4};
   i2c_stepper_note_refresh_failure(unrelated);
-  return (!unrelated.present && messages == 1) ? 0 : 3;
+  if (unrelated.present || messages != 1 || i2cStepperLostPumpAddress != 2) return 3;
+  i2cStepperSessionPumpAddress = 0;
+  auto& idle = *i2c_stepper_device(4);
+  idle = {true, 4};
+  i2c_stepper_note_refresh_failure(idle);
+  return (!idle.present && messages == 1 && i2cStepperLostPumpAddress == 4) ? 0 : 4;
 }
 '''
 
 
 def main() -> int:
-  function = "inline void i2c_stepper_note_refresh_failure(I2CStepperDevice& device) {" + BODY + "}"
+  function = ""
+  for signature in ("inline I2CStepperDevice* i2c_stepper_device(uint8_t address)",
+                    "inline I2CStepperDevice* i2c_stepper_lowest_present(bool mixer)"):
+    function += signature + " {" + extract_function_body(SOURCE, signature) + "}\n"
+  function += "inline void i2c_stepper_note_refresh_failure(I2CStepperDevice& device) {" + BODY + "}"
   with tempfile.TemporaryDirectory(prefix="samovar-i2c-v3-presence-") as temp:
     cpp = Path(temp) / "test.cpp"
     binary = Path(temp) / "test"
     cpp.write_text((I18N_INCLUDE + "\n" + HARNESS).replace("@FUNCTION@", function), encoding="utf-8")
     result = subprocess.run(
-        ["g++", "-std=c++11", "-Wall", "-Wextra", "-Werror", str(cpp), "-o", str(binary)],
+        ["g++", "-std=c++11", "-Wall", "-Wextra", "-Werror", "-I", str(ROOT / "libraries/I2CStepperProtocol/src"), str(cpp), "-o", str(binary)],
         capture_output=True, text=True, check=False)
     if result.returncode:
       print(result.stderr, end="")

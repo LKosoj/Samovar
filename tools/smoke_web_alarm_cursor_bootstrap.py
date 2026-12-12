@@ -45,7 +45,7 @@ function freshEnv() {
   const rootClasses = new Set();
   function makeElement() {
     return {
-      style: {}, innerHTML: "", scrollTop: 0, scrollHeight: 0, open: false,
+      style: {}, dataset: {}, innerHTML: "", scrollTop: 0, scrollHeight: 0, open: false,
       querySelector: function () { return { disabled: false }; },
       showModal: function () { this.open = true; },
       close: function () { this.open = false; },
