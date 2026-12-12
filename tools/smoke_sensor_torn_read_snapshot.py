@@ -94,6 +94,25 @@ int main() {
     check(sensor_reading_valid(s) == false, "стабильно невалидная пара (ErrCount>10) должна читаться как невалидная");
   }
 
+  // Границы допустимых показаний проверяют реальную функцию из alarm.h.
+  {
+    struct Case { int errors; float temp; bool valid; const char* message; };
+    const Case cases[] = {
+      {10, 50.0f, true, "ErrCount=10 допустим"},
+      {11, 50.0f, false, "ErrCount=11 недопустим"},
+      {0, 1.99f, false, "температура ниже 2 недопустима"},
+      {0, 2.0f, true, "температура 2 допустима"},
+      {0, 125.99f, true, "температура ниже 126 допустима"},
+      {0, 126.0f, false, "температура 126 недопустима"},
+    };
+    for (const Case& test : cases) {
+      g_tick = 0;
+      g_writeAtTick = -1;
+      DSSensor s = {ChaosInt{test.errors, test.errors}, ChaosFloat{test.temp, test.temp}};
+      check(sensor_reading_valid(s) == test.valid, test.message);
+    }
+  }
+
   // --- Опасный случай А: датчик ТОЛЬКО ЧТО ОТКАЗАЛ (переход
   //     valid(ErrCount=0,avgTemp=50) -> invalid(ErrCount=20,avgTemp=50)) в самый
   //     момент чтения. Без защиты от torn read реально можно поймать комбинацию

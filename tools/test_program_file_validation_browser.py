@@ -52,7 +52,7 @@ BROWSER_TEST = r'''async page => {
 
   // ---------- program.htm: loadFile() ----------
   await page.goto(baseUrl + "/program.htm", { waitUntil: "load" });
-  await page.waitForTimeout(100);
+  await page.waitForFunction(() => programTemplateLoaded);
 
   const programCases = await page.evaluate(async (validText) => {
     function loadOnce(text, name) {
@@ -96,7 +96,7 @@ BROWSER_TEST = r'''async page => {
     await loadOnce("0;9000;20;H;30\n", "bad_speed.txt");
     out.badSpeed = { error: errorState().text, valueUnchanged: wp1.value === beforeInvalid };
 
-    const manyLines = Array.from({ length: 21 }, () => "0;1;10;H;0").join("\n") + "\n";
+    const manyLines = Array.from({ length: 31 }, () => "0;1;10;H;0").join("\n") + "\n";
     await loadOnce(manyLines, "too_many.txt");
     out.tooManyRows = { error: errorState().text, valueUnchanged: wp1.value === beforeInvalid };
 
@@ -118,7 +118,7 @@ BROWSER_TEST = r'''async page => {
   if (!programCases.badSpeed.error.includes("корост") || !programCases.badSpeed.valueUnchanged) {
     throw new Error("program.htm did not reject out-of-range speed: " + JSON.stringify(programCases.badSpeed));
   }
-  if (!programCases.tooManyRows.error.includes("максимум 20") || !programCases.tooManyRows.valueUnchanged) {
+  if (!programCases.tooManyRows.error.includes("максимум 30") || !programCases.tooManyRows.valueUnchanged) {
     throw new Error("program.htm did not reject too many rows: " + JSON.stringify(programCases.tooManyRows));
   }
 

@@ -15,19 +15,15 @@ millis(), не относительное"). До правки run_program() п�
 харнессе с управляемым fake millis() - проверяется поведение обеих сторон
 вместе, а не переписанная копия.
 """
+import re
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-from smoke_helpers import extract_braced_block_after
+from smoke_helpers import extract_braced_block_after, extract_function_body
 
 ROOT = Path(__file__).resolve().parents[1]
-
-# Уникальный якорь перед нужным (вторым) "if (currentType == 'C') {" в check_alarm() -
-# первый такой if встречается раньше, в ветке alarm_c_min; этот комментарий
-# предшествует именно интересующему нас блоку (alarm_c_low_min).
-READ_BLOCK_ANCHOR = "Если программа предзахлеб и давно не было срабатывания датчика - повышаем напряжение"
 
 # [Б5] Записывающая сторона теперь целиком ветвится по типу новой строки, а не
 # одним условием на alarm_c_low_min - тянем весь if/else блок.
@@ -168,10 +164,11 @@ def build_harness() -> str:
 
     write_block = extract_write_block(logic_text)
 
-    anchor_pos = alarm_text.find(READ_BLOCK_ANCHOR)
-    if anchor_pos < 0:
-        raise ValueError(f"read block anchor not found: {READ_BLOCK_ANCHOR}")
-    read_block, _ = extract_braced_block_after(alarm_text, "if (currentType == 'C') {", anchor_pos)
+    alarm = extract_function_body(alarm_text, "void check_alarm()")
+    match = re.search(r"if\s*\(\s*currentType\s*==\s*'C'\s*\)\s*\{\s*if\s*\(\s*alarm_c_low_min\b", alarm)
+    if not match:
+        raise ValueError("check_alarm: missing C-stage deadline check")
+    read_block, _ = extract_braced_block_after(alarm, "{", match.start())
 
     harness = HARNESS_TEMPLATE
     harness = harness.replace("@WRITE_BLOCK@", write_block)

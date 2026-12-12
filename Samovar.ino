@@ -1387,7 +1387,7 @@ PendingOperationResult pending_i2c_operation_result{};
 static OperationError queue_pending_i2cpump(
     PendingI2CPumpCmd command, OperationId& operationId);
 static OperationError queue_pending_i2cstepper(
-    PendingI2CStepperCmd command, OperationId& operationId);
+    PendingI2CStepperCmd command, OperationId& operationId, TickType_t timeout);
 static OperationError queue_pending_i2ccal(
     PendingI2CCalCmd command, OperationId& operationId);
 static OperationError queue_pending_local_cal(
@@ -5387,7 +5387,7 @@ static RuntimeAjaxSnapshotResult captureAjaxTelemetrySnapshot(
       snapshot.crt, snapshot.status, snapshot.luaStatus,
       snapshot.currentPowerMode, messageCursor, snapshot.eventText,
       snapshot.runtimeEvents, snapshot.eventCount,
-      snapshot.latestMessageSequence, s_uiStateCache, snapshot.ui);
+      snapshot.latestMessageSequence, s_uiStateCache, snapshot.ui, 0);
   if (snapshotResult != RUNTIME_AJAX_SNAPSHOT_OK) return snapshotResult;
 
   snapshot.heaterAlarmLatched = heater_safety_latched();
@@ -5701,7 +5701,7 @@ void send_ajax_json(AsyncWebServerRequest *request) {
 
   if (query.kind == RUNTIME_AJAX_QUERY_OPERATION) {
     const OperationId operationId = query.value;
-    PendingCommandLockGuard guard;
+    PendingCommandLockGuard guard(0);
     if (!guard) {
       char body[96];
       snprintf(body, sizeof(body),

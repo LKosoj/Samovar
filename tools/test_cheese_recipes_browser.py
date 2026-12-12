@@ -23,7 +23,7 @@ TOKEN = "0123456789abcdef0123456789abcdef"
 BROWSER_TEST = r'''async page => {
   const baseUrl = __BASE_URL__, recipe = __RECIPE__, xmlPath = __XML_PATH__, badXmlPath = __BAD_XML_PATH__, maxXmlPath = __MAX_XML_PATH__, overXmlPath = __OVER_XML_PATH__, token = __TOKEN__;
   const apiRequests = [], programPosts = [], commands = [], errors = [];
-  let i2cMixer = false;
+  let i2cMixer = false, failOperation = true;
   const expect = (condition, message) => { if (!condition) throw new Error(message); };
   await page.addInitScript(() => Object.defineProperty(navigator, 'language', {configurable:true, get:() => 'en-US'}));
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
@@ -44,13 +44,34 @@ BROWSER_TEST = r'''async page => {
   });
   await page.route('**/program', async route => {
     programPosts.push({data:route.request().postData(), headers:route.request().headers()});
-    return route.fulfill({status:202,contentType:'application/json',body:JSON.stringify({ok:true,operationId:7,state:'queued'})});
+    return route.fulfill({status:202,contentType:'application/json',body:JSON.stringify({ok:true,err:'',program:'',operationId:7,state:'queued',error:'none'})});
   });
+  await page.route('**/ajax?operationId=*', route => route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({operationId:7,state:failOperation?'failed':'succeeded',error:failOperation?'invalid':'none'})}));
   await page.route('**/command*', route => { commands.push(route.request().url()); return route.fulfill({status:200,body:'OK'}); });
 
   await page.emulateMedia({colorScheme:'dark'});
   await page.goto(baseUrl + '/cheese-recipes.htm', {waitUntil:'load'});
   await page.waitForFunction(() => document.querySelectorAll('#recipeList button').length === 1);
+  const timeoutChecks = await page.evaluate(async () => {
+    const originalFetch = window.fetch, originalSetTimeout = window.setTimeout;
+    try {
+      window.setTimeout = (fn, delay) => originalSetTimeout(fn, delay === 8000 ? 20 : delay);
+      let attempts = 0;
+      window.fetch = async (url, options) => {
+        attempts++;
+        if (attempts === 1) return {ok:true, json:() => new Promise((resolve, reject) => {
+          options.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+        })};
+        return {ok:true, json:async () => ({value:42})};
+      };
+      let aborted = false;
+      try { await SamovarApp.requestJson('/test', {}); } catch (error) { aborted = error.name === 'AbortError'; }
+      const retry = await SamovarApp.requestJson('/test', {});
+      return {aborted, value:retry.value};
+    } finally { window.fetch = originalFetch; window.setTimeout = originalSetTimeout; }
+  });
+  expect(timeoutChecks.aborted && timeoutChecks.value === 42, 'body timeout or retry failed: ' + JSON.stringify(timeoutChecks));
+
   expect(await page.locator('html').getAttribute('data-theme') === null, 'automatic dark theme must remain inherited from the system');
   expect((await page.locator('#themeToggle').getAttribute('aria-pressed')) === 'true', 'automatic dark theme was not reflected by the standard toggle');
   expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg-page').trim()) === '#16130f', 'system dark palette was not applied');
@@ -158,9 +179,26 @@ BROWSER_TEST = r'''async page => {
   await page.locator('#mixerKind').dispatchEvent('change');
   expect(await page.locator('#programPreview').inputValue() === expected, 'resetting equipment did not restore the manual conversion');
 
+  const programTimeout = await page.evaluate(async () => {
+    const originalFetch = window.fetch, originalSetTimeout = window.setTimeout;
+    try {
+      window.setTimeout = (fn, delay) => originalSetTimeout(fn, delay === 8000 ? 20 : delay);
+      window.fetch = async (url, options) => ({ok:true, status:202, json:() => new Promise((resolve, reject) => {
+        options.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+      })});
+      await document.getElementById('applyRecipe').click();
+      await new Promise(resolve => originalSetTimeout(resolve, 80));
+      return {status:document.getElementById('recipeStatus').textContent, enabled:!document.getElementById('applyRecipe').disabled};
+    } finally { window.fetch = originalFetch; window.setTimeout = originalSetTimeout; }
+  });
+  expect(programTimeout.enabled && programTimeout.status.includes('Превышено время ожидания ответа'), 'program body timeout did not restore retry: ' + JSON.stringify(programTimeout));
+  await page.locator('#applyRecipe').click();
+  await page.waitForFunction(() => document.getElementById('recipeStatus').dataset.kind === 'error');
+  expect(!(await page.locator('#applyRecipe').isDisabled()), 'failed operation did not enable retry');
+  failOperation = false;
   await page.locator('#applyRecipe').click();
   await page.waitForFunction(() => document.getElementById('recipeStatus').textContent.includes('Запуск не выполнялся'));
-  expect(programPosts.length === 1, 'apply did not make exactly one /program POST');
+  expect(programPosts.length === 2, 'retry did not make a second /program POST');
   expect(programPosts[0].data.includes('WProgram') && programPosts[0].data.includes('F;32;20;2.5'), 'program payload missing converted rows');
   expect(!programPosts[0].headers.authorization, 'Blynk token sent to local /program');
   expect(commands.length === 0, 'recipe page started or commanded the device');
@@ -177,7 +215,7 @@ BROWSER_TEST = r'''async page => {
 
   await page.locator('#recipeFile').setInputFiles(badXmlPath);
   await page.waitForFunction(() => document.getElementById('recipeStatus').textContent.includes('1.x'));
-  expect(programPosts.length === 1, 'invalid XML triggered another /program POST');
+  expect(programPosts.length === 2, 'invalid XML triggered another /program POST');
   i2cMixer = true;
   await page.goto(baseUrl + '/cheese-recipes.htm?lang=en', {waitUntil:'load'});
   await page.waitForFunction(() => document.querySelectorAll('#recipeList button').length === 1);

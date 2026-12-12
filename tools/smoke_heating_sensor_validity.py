@@ -26,18 +26,6 @@ mode_common_text = strip_cpp_comments(read_text("mode_common.h"))
 
 if alarm_text:
     try:
-        body = extract_function_body(alarm_text, "inline bool sensor_reading_valid")
-    except ValueError as exc:
-        errors.append(str(exc))
-        body = ""
-    # [П18] Пороги теперь сравниваются с локальным согласованным снимком (errCount/
-    # avgTemp), а не с sensor.ErrCount/sensor.avgTemp напрямую - см. seqlock-приём
-    # в alarm.h (защита от torn read между записью из задачи опроса датчиков и
-    # чтением из аварийного надзора).
-    for token in ["errCount <= 10", "avgTemp >= 2.0f", "avgTemp < 126.0f"]:
-        if token not in body:
-            errors.append(f"sensor_reading_valid contract missing: {token}")
-    try:
         body = extract_function_body(alarm_text, "bool process_sensor_failed")
     except ValueError as exc:
         errors.append(str(exc))

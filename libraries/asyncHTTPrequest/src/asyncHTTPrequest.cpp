@@ -1,5 +1,7 @@
 #include "asyncHTTPrequest.h"
 #include <new>
+#include <errno.h>
+#include <ctype.h>
 
 namespace {
 struct ThreadLockGuard {
@@ -33,6 +35,7 @@ asyncHTTPrequest::asyncHTTPrequest()
     : _readyState(readyStateUnsent)
     , _HTTPcode(0)
     , _chunked(false)
+    , _chunkFinal(chunkData)
     , _debug(DEBUG_IOTA_HTTP_SET)
     , _timeout(DEFAULT_RX_TIMEOUT)
     , _lastActivity(0)
@@ -112,6 +115,7 @@ bool	asyncHTTPrequest::open(const char* method, const char* URL){
     _request = nullptr;
     _chunks = nullptr;
     _chunked = false;
+    _chunkFinal = chunkData;
     _contentRead = 0;
     _HTTPcode = 0;
     _readyState = readyStateUnsent;
@@ -569,38 +573,50 @@ void  asyncHTTPrequest::_setReadyState(readyStates newState){
 }
 
 //**************************************************************************************************************
-void  asyncHTTPrequest::_processChunks(){
+bool  asyncHTTPrequest::_processChunks(){
     while(_chunks->available()){
         DEBUG_HTTP("_processChunks() %.16s... (%d)\r\n", _chunks->peekString(16).c_str(), _chunks->available());
         size_t _chunkRemaining = _contentLength - _contentRead - _response->available();
         const size_t availableChunk = _chunks->available();
         const size_t expected = _chunkRemaining < availableChunk ? _chunkRemaining : availableChunk;
         const size_t copied = _response->write(_chunks, expected);
-        if(copied != expected){ _failRequest(HTTPCODE_TOO_LESS_RAM); return; }
+        if(copied != expected){ _failRequest(HTTPCODE_TOO_LESS_RAM); return true; }
         _chunkRemaining -= copied;
-        if(_chunks->indexOf("\r\n") == -1){
-            return;
+        int lineEnd = _chunks->indexOf("\r\n");
+        if(lineEnd == -1){
+            return false;
         }
         String chunkHeader = _chunks->readStringUntil("\r\n");
+        if(chunkHeader.length() != static_cast<size_t>(lineEnd) + 2){ _failRequest(HTTPCODE_TOO_LESS_RAM); return true; }
+        if(_chunkFinal == chunkTrailers && chunkHeader.length() != 2) continue;
+        if(_chunkFinal == chunkData && chunkHeader.length() == 2) continue;
         DEBUG_HTTP("*getChunkHeader %.16s... (%d)\r\n", chunkHeader.c_str(), chunkHeader.length());
-        size_t chunkLength = strtol(chunkHeader.c_str(),nullptr,16);
+        char* end = nullptr;
+        errno = 0;
+        size_t chunkLength = _chunkFinal == chunkTrailers ? 0 : strtoul(chunkHeader.c_str(), &end, 16);
+        if(_chunkFinal == chunkData && (!isxdigit((unsigned char)chunkHeader.c_str()[0]) || errno == ERANGE || (*end != '\r' && *end != ';') || chunkLength > SIZE_MAX - _contentLength)){ _failRequest(HTTPCODE_ENCODING); return true; }
         _contentLength += chunkLength;
         if(chunkLength == 0){
+            if(_chunkFinal == chunkData){ _chunkFinal = chunkTrailers; continue; }
             char* connectionHdr = respHeaderValue("connection");
-            if(connectionHdr && (strcasecmp_P(connectionHdr,PSTR("close")) == 0)){
-                DEBUG_HTTP("*all chunks received - closing TCP\r\n");
-                if(_client) _client->close();
-            }
-            else {
-                DEBUG_HTTP("*all chunks received - no disconnect\r\n"); 
-            }
+            bool closeConnection = connectionHdr && (strcasecmp_P(connectionHdr,PSTR("close")) == 0) && _client;
+            _chunkFinal = chunkComplete;
             _requestEndTime = millis();
             _lastActivity = 0;
             _timeout = 0;
-            _setReadyState(readyStateDone);
-            return;
+            if(closeConnection){
+                DEBUG_HTTP("*all chunks received - closing TCP\r\n");
+                _client->close();
+            }
+            else {
+                DEBUG_HTTP("*all chunks received - no disconnect\r\n"); 
+                _setReadyState(readyStateDone);
+            }
+            if(_readyState == readyStateDone && _onDataCB && available()) _onDataCB(_onDataCBarg, this, available());
+            return true;
         }
     }
+    return false;
 }
 
 /*______________________________________________________________________________________________________________
@@ -671,7 +687,7 @@ void asyncHTTPrequest::_onDisconnect(AsyncClient* client) {
         _HTTPcode = HTTPCODE_NOT_CONNECTED;
     }
     else if (_HTTPcode > 0 && 
-            (_readyState < readyStateHdrsRecvd || (_contentRead + _response->available()) < _contentLength)) {
+            (_readyState < readyStateHdrsRecvd || (_chunked && _chunkFinal != chunkComplete) || (_contentRead + _response->available()) < _contentLength)) {
         _HTTPcode = HTTPCODE_CONNECTION_LOST;
     }
     
@@ -710,8 +726,7 @@ void  asyncHTTPrequest::_onData(void* Vbuf, size_t len){
             _release;
             return;
         }
-        _processChunks();
-        if(_HTTPcode < 0){ _release; return; }
+        if(_processChunks()){ _release; return; }
     }
     else {
         if(_response->write((uint8_t*)Vbuf, len) != len){
@@ -827,8 +842,7 @@ bool  asyncHTTPrequest::_collectHeaders(){
             _failRequest(HTTPCODE_TOO_LESS_RAM);
             return false;
         }
-        _processChunks();
-        if(_HTTPcode < 0) return false;
+        if(_processChunks()) return false;
     }         
 
     

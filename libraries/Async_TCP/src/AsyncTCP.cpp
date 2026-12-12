@@ -157,6 +157,7 @@ struct lwip_tcp_event_packet_t {
     struct {
       const char *name;
       ip_addr_t addr;
+      bool has_addr;
     } dns;
   };
 
@@ -323,7 +324,7 @@ void AsyncTCP_detail::handle_async_event(lwip_tcp_event_packet_t *e) {
     e->accept.server->_accepted(e->client);
   } else if (e->event == LWIP_TCP_DNS) {
     // ets_printf("D: 0x%08x %s = %s\n", e->client, e->dns.name, ipaddr_ntoa(&e->dns.addr));
-    e->client->_dns_found(&e->dns.addr);
+    e->client->_dns_found(e->dns.has_addr ? &e->dns.addr : nullptr);
   }
   _free_event(e);
 }
@@ -483,6 +484,11 @@ int8_t AsyncTCP_detail::tcp_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *pb
   }
 
   queue_mutex_guard guard;
+  // lwIP retains the buffer on ERR_MEM and retries delivery later. FIN must pass.
+  if (pb && _async_queue.size() >= CONFIG_ASYNC_TCP_QUEUE_SIZE) {
+    delete e;
+    return ERR_MEM;
+  }
   _send_async_event(e);
   return ERR_OK;
 }
@@ -537,6 +543,7 @@ static void _tcp_dns_found(const char *name, ip_addr_t *ipaddr, void *arg) {
   }
 
   e->dns.name = name;
+  e->dns.has_addr = ipaddr != nullptr;
   if (ipaddr) {
     memcpy(&e->dns.addr, ipaddr, sizeof(ip_addr_t));
   } else {

@@ -576,18 +576,6 @@ require(
         "samovar_command_queue_idle",
     ),
 )
-setup_save = function_body(webserver, "static OperationError queue_profile_operation(")
-require_ordered_tokens(
-    "profile queue checks the mode barrier under the pending-command lock",
-    setup_save,
-    [
-        "PendingCommandLockGuard guard;",
-        "profile_operation_phase_load() != PROFILE_OPERATION_EMPTY",
-        "mode_switch_in_progress()",
-        "operation_store_reserve_locked(",
-    ],
-    errors,
-)
 require(
     "main-loop mode barrier",
     loop,

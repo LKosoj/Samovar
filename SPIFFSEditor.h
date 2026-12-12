@@ -142,10 +142,7 @@ static void loadExcludeList(fs::FS &_fs, const char *filename) {
   excludeFile.close();
 }
 
-static bool isExcluded(fs::FS &_fs, const char *filename) {
-  if (excludes == NULL) {
-    loadExcludeList(_fs, excludeListFile);
-  }
+static bool isExcluded(const char *filename) {
   ExcludeList *e = excludes;
   while (e) {
     if (matchWild(e->item, filename)) {
@@ -224,6 +221,9 @@ bool SPIFFSEditor::canHandle(AsyncWebServerRequest *request) const {
 void SPIFFSEditor::handleRequest(AsyncWebServerRequest *request) {
   if (request->method() == HTTP_GET) {
     if (request->hasParam("list")) {
+      if (excludes == NULL) {
+        loadExcludeList(_fs, excludeListFile);
+      }
       String path = request->getParam("list")->value();
 #ifdef ESP32
       File dir = _fs.open(path);
@@ -239,7 +239,7 @@ void SPIFFSEditor::handleRequest(AsyncWebServerRequest *request) {
       while (dir.next()) {
         fs::File entry = dir.openFile("r");
 #endif
-        if (isExcluded(_fs, entry.name())) {
+        if (isExcluded(entry.name())) {
 #ifdef ESP32
           entry = dir.openNextFile();
 #endif
@@ -482,7 +482,7 @@ void SPIFFSEditor::handleUpload(AsyncWebServerRequest *request, const String& fi
         if (mode_switch_in_progress()) {
           request->setAttribute(SPIFFS_EDITOR_UPLOAD_ERROR_ATTR, SPIFFS_EDITOR_LUA_RELOAD_BUSY);
         } else {
-          PendingCommandLockGuard guard;
+          PendingCommandLockGuard guard(0);
           if (guard && !mode_switch_in_progress()) {
             pending_lua_reload_file = p;
             pending_lua_reload_flag = true;

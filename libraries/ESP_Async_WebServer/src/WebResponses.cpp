@@ -383,10 +383,21 @@ size_t AsyncAbstractResponse::write_send_buffs(AsyncWebServerRequest *request, s
 
   size_t payloadlen{0};  // amount of data to be written to tcp sockbuff during this call, used as return value of this method
 
+  auto updateWriteTimeout = [request](size_t added) {
+    if (added) {
+      if (request->client()->getRxTimeout()) request->client()->setRxTimeout(0);
+    } else {
+      // A zero add may leave no outstanding TCP data to trigger the ACK timer.
+      const uint32_t ackTimeout = request->client()->getAckTimeout();
+      request->client()->setRxTimeout(ackTimeout / 1000 + (ackTimeout % 1000 != 0));
+    }
+  };
+
   // send http headers first
   if (_state == RESPONSE_HEADERS) {
     // copy headers buffer to sock buffer
     size_t const pcb_written = request->client()->add(_assembled_headers.c_str() + _writtenHeadersLength, _assembled_headers.length() - _writtenHeadersLength);
+    updateWriteTimeout(pcb_written);
     _writtenLength += pcb_written;
     _writtenHeadersLength += pcb_written;
     if (_writtenHeadersLength < _assembled_headers.length()) {
@@ -399,7 +410,7 @@ size_t AsyncAbstractResponse::write_send_buffs(AsyncWebServerRequest *request, s
         }
       }
 #endif
-      if (!request->client()->send()) {
+      if (pcb_written && !request->client()->send()) {
         // something is wrong, what should we do here?
         request->client()->close();
         return 0;
@@ -419,6 +430,8 @@ size_t AsyncAbstractResponse::write_send_buffs(AsyncWebServerRequest *request, s
         // data is pending in buffer from a previous call or previous iteration
         size_t const added_len =
           request->client()->add(reinterpret_cast<char *>(_send_buffer->data() + _send_buffer_offset), _send_buffer_len - _send_buffer_offset);
+        updateWriteTimeout(added_len);
+        payloadlen += added_len;
         if (added_len != _send_buffer_len - _send_buffer_offset) {
           // we were not able to add entire buffer's content to tcp buffs, leave it for later
           // (this should not happen normally unless connection's TCP window suddenly changed from remote or mem pressure)
@@ -426,8 +439,10 @@ size_t AsyncAbstractResponse::write_send_buffs(AsyncWebServerRequest *request, s
           break;
         } else {
           _send_buffer_len = _send_buffer_offset = 0;  // consider buffer empty
+          if (_send_buffer_final) {
+            _state = RESPONSE_END;
+          }
         }
-        payloadlen += added_len;
       }
 
       auto tcp_win = request->client()->space();
@@ -446,7 +461,9 @@ size_t AsyncAbstractResponse::write_send_buffs(AsyncWebServerRequest *request, s
           _send_buffer.reset(p);
           _send_buffer_len = _send_buffer_offset = 0;
         } else {
-          break;  // OOM
+          _state = RESPONSE_FAILED;
+          request->client()->close();
+          return 0;
         }
       }
 
@@ -471,7 +488,7 @@ size_t AsyncAbstractResponse::write_send_buffs(AsyncWebServerRequest *request, s
           _sentLength += readLen;           // data is not sent yet, but we won't get a chance to count this later properly for chunked data
           if (!readLen) {
             // last chunk?
-            _state = RESPONSE_END;
+            _send_buffer_final = true;
           }
         }
       } else {
@@ -493,14 +510,16 @@ size_t AsyncAbstractResponse::write_send_buffs(AsyncWebServerRequest *request, s
           _sentLength += readLen;       // data is not sent yet, but we need it to understand that it would be last block
           if (_sendContentLength && (_sentLength == _contentLength)) {
             // it was last piece of content
-            _state = RESPONSE_END;
+            _send_buffer_final = true;
           }
         }
       }
     } while (_send_buffer_len);  // go on till we have something in buffer pending to send
 
     // execute sending whatever we have in sock buffs now
-    request->client()->send();
+    if (payloadlen) {
+      request->client()->send();
+    }
     _writtenLength += payloadlen;
 #if ASYNCWEBSERVER_USE_CHUNK_INFLIGHT
     if (payloadlen > 0) {
@@ -945,7 +964,9 @@ size_t AsyncResponseStream::write(const uint8_t *data, size_t len) {
     return 0;
   }
   if (len > _capacity - _contentLength) {
-    const size_t capacity = _contentLength + len + 1;
+    const size_t required = _contentLength + len;
+    const size_t growth = _capacity / 2;
+    const size_t capacity = std::max(required, _capacity + growth);
     std::unique_ptr<uint8_t[]> content(new (std::nothrow) uint8_t[capacity]);
     if (!content) {
       _allocationFailed = true;

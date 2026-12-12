@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 import re
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
-from smoke_helpers import extract_function_body, require_ordered_tokens
+from smoke_helpers import extract_function_body
 
 ROOT = Path(__file__).resolve().parents[1]
 errors: list[str] = []
@@ -23,17 +25,8 @@ def forbid_direct_current_wtype(name: str, body: str) -> None:
         errors.append(f"{name} reads {forbidden} directly")
 
 
-program_types = read_text("program_types.h")
 samovar_h = read_text("Samovar.h")
 runtime_helpers = read_text("runtime_helpers.h")
-
-if program_types:
-    for token in [
-        "using ProgramType = char;",
-        "constexpr ProgramType PROGRAM_TYPE_NONE = '\\0';",
-    ]:
-        if token not in program_types:
-            errors.append(f"program_types.h missing ProgramType source-of-truth token: {token}")
 
 if samovar_h and not re.search(
         r"^\s*#define\s+PROGRAM_MAX\s+30\s*(?://.*)?$", samovar_h, re.MULTILINE):
@@ -41,29 +34,53 @@ if samovar_h and not re.search(
 
 if runtime_helpers:
     try:
-        body = extract_function_body(runtime_helpers, "inline ProgramType program_type_at")
-        require_ordered_tokens(
-            "program_type_at bounds program[] reads",
-            body,
-            [
-                "if (index >= PROGRAM_MAX) return PROGRAM_TYPE_NONE;",
-                "return program[index].WType;",
-            ],
-            errors,
-        )
+        by_index = extract_function_body(runtime_helpers, "inline ProgramType program_type_at")
+        current = extract_function_body(runtime_helpers, "inline ProgramType current_program_type")
     except ValueError as exc:
         errors.append(str(exc))
-
-    try:
-        body = extract_function_body(runtime_helpers, "inline ProgramType current_program_type")
-        require_ordered_tokens(
-            "current_program_type uses bounded helper",
-            body,
-            ["return program_type_at(ProgramNum);"],
-            errors,
-        )
-    except ValueError as exc:
-        errors.append(str(exc))
+    else:
+        harness = r'''
+#include <cassert>
+#include <cstdint>
+#include <string>
+#include <type_traits>
+struct String : std::string {
+  String() = default;
+  String(char ch) : std::string(1, ch) {}
+};
+#define PROGRAM_MAX 30
+#include "program_types.h"
+static_assert(std::is_same<ProgramType, char>::value, "program type must fit one character");
+static_assert(PROGRAM_TYPE_NONE == '\0', "empty type must be NUL");
+uint8_t ProgramNum;
+struct Row { ProgramType WType; };
+struct Program {
+  Row operator[](unsigned index) const {
+    assert(index < PROGRAM_MAX && "read past program end");
+    return {static_cast<char>('A' + index)};
+  }
+} program;
+ProgramType program_type_at(uint8_t index) {
+@INDEX@
+}
+ProgramType current_program_type() {
+@CURRENT@
+}
+int main() {
+  for (int i = 0; i <= UINT8_MAX; ++i) {
+    const char expected = i < PROGRAM_MAX ? 'A' + i : PROGRAM_TYPE_NONE;
+    ProgramNum = UINT8_MAX - i;
+    assert(program_type_at(i) == expected);
+    ProgramNum = i;
+    assert(current_program_type() == expected);
+  }
+}
+'''.replace("@INDEX@", by_index).replace("@CURRENT@", current)
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / "program_type"
+            subprocess.run(["g++", "-std=c++17", "-I", ROOT, "-x", "c++", "-", "-o", binary],
+                           input=harness, text=True, check=True)
+            subprocess.run([binary], check=True, cwd=directory)
 
 checks = [
     ("Samovar.ino", "void triggerSysTicker"),

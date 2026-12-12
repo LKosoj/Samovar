@@ -89,14 +89,13 @@
       var button = document.getElementById('savePh');
       button.disabled = true;
       try {
-        var response = await fetch('/save', {method:'POST', body:new FormData(document.getElementById('phForm'))});
-        var accepted = await SamovarApp.readOperationAcceptance(response);
+        var accepted = await SamovarApp.requestWithTimeout('/save', {method:'POST', body:new FormData(document.getElementById('phForm'))}, SamovarApp.readOperationAcceptance);
         await SamovarApp.waitForOperation(accepted.operationId);
         SamovarApp.clearRequestError();
         document.getElementById('phStatus').textContent = 'Калибровка сохранена.';
         return true;
       } catch (error) {
-        return phError('Калибровка не сохранена: ' + (error.message || error));
+        return phError('Калибровка не сохранена: ' + (error.name === 'AbortError' ? 'Превышено время ожидания ответа.' : (error.message || error)));
       } finally { button.disabled = false; }
     }
 

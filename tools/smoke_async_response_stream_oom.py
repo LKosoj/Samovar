@@ -203,6 +203,23 @@ static int normal_stream(size_t reserve, uint8_t seed) {
   return check(active_count == 0, "response buffer leaked");
 }
 
+static int bytewise_growth(size_t reserve) {
+  reset_failures();
+  {
+    Probe response("text/plain", reserve);
+    for (size_t i = 0; i < 1000; ++i) {
+      if (check(response.write(static_cast<uint8_t>(i)) == 1, "byte write failed")) return 1;
+    }
+    if (check(allocation_attempt < 40, "too many growth allocations")) return 1;
+    uint8_t actual[1000];
+    if (check(response._fillBuffer(actual, sizeof(actual)) == sizeof(actual), "bytewise length mismatch")) return 1;
+    for (size_t i = 0; i < sizeof(actual); ++i) {
+      if (check(actual[i] == static_cast<uint8_t>(i), "bytewise data mismatch")) return 1;
+    }
+  }
+  return check(active_count == 0, "bytewise buffer leaked");
+}
+
 static int zero_reserve() {
   reset_failures();
   uint8_t payload[] = {0x00, 0x7f, 0xff, 0x42};
@@ -257,7 +274,7 @@ static int growth_failure_latches(size_t reserve) {
 
 int main() {
   try {
-    if (normal_stream(16, 0x11) || normal_stream(1460, 0x83) || zero_reserve() ||
+    if (bytewise_growth(0) || bytewise_growth(16) || normal_stream(16, 0x11) || normal_stream(1460, 0x83) || zero_reserve() ||
         started_rejects_write() || initial_failure(16) || initial_failure(1460) ||
         growth_failure_latches(16) || growth_failure_latches(1460)) return 1;
   } catch (const std::bad_alloc &) {
@@ -305,6 +322,7 @@ def main() -> int:
 
     constructor, fill, write, _ = methods
     mutations = (
+        (write, "const size_t growth = _capacity / 2;", "const size_t growth = 0;", "too many growth allocations"),
         (constructor, "new (std::nothrow) uint8_t[", "new uint8_t[",
          "allocation failure escaped response"),
         (write, "new (std::nothrow) uint8_t[", "new uint8_t[",
@@ -313,7 +331,7 @@ def main() -> int:
         (None, "&& !_allocationFailed", "&& true", "initial allocation failure remained valid"),
         (fill, "_readOffset += len", "_readOffset += maxLen", "available mismatch after read"),
         (write, "memcpy(content.get(), _content.get(), _contentLength);",
-         "memset(content.get(), 0, _contentLength);", "first chunk data mismatch"),
+         "memset(content.get(), 0, _contentLength);", "bytewise data mismatch"),
     )
     for target, old, new, expected in mutations:
         original = methods[target] if target else declaration

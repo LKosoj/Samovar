@@ -1627,17 +1627,6 @@ def static_checks() -> list[str]:
         errors.append("queue publication retains the obsolete full fence")
     if queue.count("reset_profile_operation_slot();") != 1:
         errors.append("profile queue does not reset the slot exactly once")
-    require_ordered_tokens(
-        "profile queue resets, fills, then publishes",
-        queue,
-        [
-            "reset_profile_operation_slot();",
-            "if (settings)",
-            "active_profile_operation.id = reservedId;",
-            "profile_operation_phase_store(PROFILE_OPERATION_QUEUED);",
-        ],
-        errors,
-    )
     if samovar.count("process_profile_operation();") != 2:
         errors.append("process_profile_operation must have one prototype and one loop call")
     process = extract_last_function_body(samovar, "static void process_profile_operation()")

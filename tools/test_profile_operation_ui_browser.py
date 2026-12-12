@@ -106,6 +106,10 @@ BROWSER_TEST = r'''async page => {
           );
         }
         if (settings.path && raw === settings.path) {
+          if (options?.method !== "POST" || !(options.body instanceof FormData) ||
+              options.body.entries().next().done || !(options.signal instanceof AbortSignal)) {
+            console.error(raw + " requires POST with form data and an abort signal");
+          }
           const plan = window.__mutationPlans.shift();
           if (!plan) throw new Error("Missing mutation plan for " + raw);
           const body = options && options.body instanceof FormData

@@ -1404,6 +1404,31 @@
     renderUiControls(ui.c);
   }
 
+  async function requestWithTimeout(url, options, readResponse) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(function () { ctrl.abort(); }, 8000);
+    try {
+      const response = await fetch(url, Object.assign({}, options, { signal: ctrl.signal }));
+      return await readResponse(response);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function requestJson(url, options) {
+    return requestWithTimeout(url, options, async function (response) {
+      let body;
+      try {
+        body = await response.json();
+      } catch (error) {
+        if (error.name === 'AbortError') throw error;
+        body = {};
+      }
+      if (!response.ok) throw new Error(body.message || ('HTTP ' + response.status));
+      return body;
+    });
+  }
+
   async function fetchJson(url, options) {
     const ctrl = new AbortController();
     const timeout = options && options.timeout ? options.timeout : 4000;
@@ -1978,6 +2003,7 @@
     try {
       result = await resp.json();
     } catch (err) {
+      if (err && err.name === 'AbortError') throw err;
       throw new Error('Некорректный JSON-ответ операции.');
     }
     validateOperationPayload(
@@ -2109,6 +2135,7 @@
     try {
       result = await resp.json();
     } catch (err) {
+      if (err && err.name === 'AbortError') throw err;
       throw new Error('Некорректный JSON-ответ /program.');
     }
     const baseKeys = ['ok', 'err', 'program'];
@@ -2201,7 +2228,7 @@
       markProgramSaved(submittedProgramRevision);
       return result;
     } catch (err) {
-      const message = String(err && err.message ? err.message : err);
+      const message = err && err.name === 'AbortError' ? 'Превышено время ожидания ответа.' : String(err && err.message ? err.message : err);
       showRequestError(message);
       return { ok: false, err: message, program: '', httpStatus: 0, queued: false };
     } finally {
@@ -2249,7 +2276,7 @@
       notify('Программа очищена.', 2);
       return true;
     } catch (err) {
-      const message = 'Ошибка очистки программы: ' + err;
+      const message = 'Ошибка очистки программы: ' + (err && err.name === 'AbortError' ? 'Превышено время ожидания ответа.' : err);
       showRequestError(message);
       notify(message, 0);
       return false;
@@ -2901,6 +2928,8 @@
     enhanceTooltips: enhanceTooltips,
     escapeHtml: escapeHtml,
     fetchJson: fetchJson,
+    requestWithTimeout: requestWithTimeout,
+    requestJson: requestJson,
     fieldLabelFromDom: fieldLabelFromDom,
     init: init,
     initTheme: initTheme,

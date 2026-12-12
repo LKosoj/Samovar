@@ -805,7 +805,7 @@ def build_production_block_harness(source: str | None = None) -> str:
     if source is None:
         source = (ROOT / "Samovar.ino").read_text(encoding="utf-8")
     send_body = extract_function_body(source, "void SendMsg(")
-    clock_body = extract_function_body(source, "void triggerGetClock(", strip_comments=False)
+    clock_body = extract_function_body(source, "void triggerGetClock(")
 
     producer_start = send_body.find(
         "if (SamSetup.blynkauth[0] != 0 && !is_notification_token_invalid())"
@@ -814,9 +814,8 @@ def build_production_block_harness(source: str | None = None) -> str:
     if producer_start < 0 or producer_end < 0:
         raise ValueError("SendMsg queue block not found")
     producer_block = send_body[producer_start:producer_end]
-    consumer_block, _ = extract_braced_block_after(
-        clock_body, "// Возраст очереди проверяется и без Wi-Fi"
-    )
+    consumer_start = clock_body.rindex("#ifdef SAMOVAR_USE_BLYNK", 0, clock_body.index("msg_q.peek("))
+    consumer_block, _ = extract_braced_block_after(clock_body, "{", consumer_start)
     defer_signature = "static bool defer_typed_pair_until_v35(const char* message)"
     defer_function = "bool pendingV35 = false;\nbool blynk_session_start_pending() { return pendingV35; }\n" + defer_signature + " {" + extract_function_body(source, defer_signature) + "}\n"
     return (PRODUCTION_BLOCK_HARNESS

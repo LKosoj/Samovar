@@ -36,6 +36,7 @@ def build_harness(handler: str) -> str:
 #include <iostream>
 #include <string>
 #include <vector>
+#include <cassert>
 
 // Настоящие toJsonString()/build_error_envelope() зовут charAt(), которого у std::string
 // нет. Тонкая надстройка позволяет вкомпилировать их как есть: харнесс проверяет реальное
@@ -128,7 +129,8 @@ static bool file_queue_allowed = true;
 static unsigned start_queue_calls = 0;
 static unsigned file_queue_calls = 0;
 
-static bool queue_pending_flag(volatile bool& flag) {
+static bool queue_pending_flag(volatile bool& flag, bool, int timeout) {
+  assert(timeout == 0);
   ++start_queue_calls;
   if (!start_queue_allowed) return false;
   flag = true;

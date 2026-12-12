@@ -104,7 +104,7 @@ struct lwip_tcp_event_packet_t {
   lwip_tcp_event_packet_t *next = nullptr;
   lwip_tcp_event_t event;
   class AsyncClient *client;
-  union { struct { tcp_pcb *pcb; pbuf *pb; int8_t err; } recv; struct { tcp_pcb *pcb; int8_t err; } fin; struct { tcp_pcb *pcb; uint16_t len; } sent; struct { tcp_pcb *pcb; } poll; struct { int8_t err; } error; struct { tcp_pcb *pcb; int8_t err; } connected; struct { class AsyncServer *server; } accept; struct { const char *name; ip_addr_t addr; } dns; };
+  union { struct { tcp_pcb *pcb; pbuf *pb; int8_t err; } recv; struct { tcp_pcb *pcb; int8_t err; } fin; struct { tcp_pcb *pcb; uint16_t len; } sent; struct { tcp_pcb *pcb; } poll; struct { int8_t err; } error; struct { tcp_pcb *pcb; int8_t err; } connected; struct { class AsyncServer *server; } accept; struct { const char *name; ip_addr_t addr; bool has_addr; } dns; };
   lwip_tcp_event_packet_t(lwip_tcp_event_t e, AsyncClient *c) : event(e), client(c) {}
 };
 class AsyncTCP_detail;

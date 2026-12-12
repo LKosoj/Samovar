@@ -50,9 +50,9 @@ void i2c_stepper_web_lease_touch(uint8_t address);
 // зависеть от исправности барьерной логики. Если из-за будущего дефекта mode_switch_barrier_active
 // всё же зависнет намертво, reboot/resetwifi обязаны проходить в обход — иначе 503 BUSY навсегда,
 // а перезагрузка/сброс Wi-Fi становятся недостижимы никаким другим путём.
-static bool queue_pending_flag(volatile bool& flag, bool bypassBarrier = false) {
+static bool queue_pending_flag(volatile bool& flag, bool bypassBarrier, TickType_t timeout) {
   if (!bypassBarrier && mode_switch_in_progress()) return false;
-  PendingCommandLockGuard guard;
+  PendingCommandLockGuard guard(timeout);
   if (!guard) return false;
   if ((!bypassBarrier && mode_switch_in_progress()) || flag) return false;
   flag = true;
@@ -65,7 +65,7 @@ static const uint8_t LOG_FLUSH_BUSY = 2;
 
 static uint8_t schedule_log_flush_if_needed() {
   if (log_flush_seq >= log_write_seq) return LOG_FLUSH_READY;
-  PendingCommandLockGuard guard;
+  PendingCommandLockGuard guard(0);
   if (!guard) return LOG_FLUSH_BUSY;
   uint32_t writeSeq = log_write_seq;
   if (log_flush_seq < writeSeq) {
@@ -76,9 +76,9 @@ static uint8_t schedule_log_flush_if_needed() {
   return LOG_FLUSH_READY;
 }
 
-static bool queue_pending_nbk(const ControlNbkCommand& value) {
+static bool queue_pending_nbk(const ControlNbkCommand& value, TickType_t timeout) {
   if (mode_switch_in_progress()) return false;
-  PendingCommandLockGuard guard;
+  PendingCommandLockGuard guard(timeout);
   if (!guard) return false;
   if (mode_switch_in_progress() || pending_pnbk_flag) return false;
   pending_pnbk_value = value;
@@ -94,7 +94,7 @@ static bool queue_pending_nbk(const ControlNbkCommand& value) {
 // Поэтому здесь обычная String& (pending_lua_str/pending_lua_file объявлены не volatile).
 bool queue_pending_string(volatile bool& flag, String& valueSlot, const String& value) {
   if (mode_switch_in_progress()) return false;
-  PendingCommandLockGuard guard;
+  PendingCommandLockGuard guard(0);
   if (!guard) return false;
   if (mode_switch_in_progress() || flag) return false;
   valueSlot = value;
@@ -156,7 +156,7 @@ static OperationError queue_profile_operation(
     }
   }
 
-  PendingCommandLockGuard guard;
+  PendingCommandLockGuard guard(0);
   if (!guard) return OPERATION_ERROR_LOCK_BUSY;
   if (profile_operation_phase_load() != PROFILE_OPERATION_EMPTY) {
     return OPERATION_ERROR_LOCK_BUSY;
@@ -253,7 +253,7 @@ static void send_operation_accepted(
 
 static OperationError queue_pending_i2cpump(
     PendingI2CPumpCmd command, OperationId& operationId) {
-  PendingCommandLockGuard guard;
+  PendingCommandLockGuard guard(0);
   if (!guard) return OPERATION_ERROR_LOCK_BUSY;
   I2CStepperDevice* device = i2c_stepper_device(command.address);
   if (mode_switch_in_progress() || pending_i2cpump_flag ||
@@ -275,8 +275,8 @@ static OperationError queue_pending_i2cpump(
 }
 
 static OperationError queue_pending_i2cstepper(
-    PendingI2CStepperCmd command, OperationId& operationId) {
-  PendingCommandLockGuard guard;
+    PendingI2CStepperCmd command, OperationId& operationId, TickType_t timeout) {
+  PendingCommandLockGuard guard(timeout);
   if (!guard) return OPERATION_ERROR_LOCK_BUSY;
   I2CStepperDevice* device = i2c_stepper_device(command.address);
   const bool scanCommand = strcmp(command.cmd, "scan") == 0;
@@ -301,7 +301,7 @@ static OperationError queue_pending_i2cstepper(
 
 static OperationError queue_pending_i2ccal(
     PendingI2CCalCmd command, OperationId& operationId) {
-  PendingCommandLockGuard guard;
+  PendingCommandLockGuard guard(0);
   if (!guard) return OPERATION_ERROR_LOCK_BUSY;
   const bool calibrationStateValid = command.is_finish
       ? I2CPumpCalibrating && startval != SAMOVAR_STARTVAL_CALIBRATION
@@ -327,7 +327,7 @@ static OperationError queue_pending_i2ccal(
 
 static OperationError queue_pending_local_cal(
     PendingLocalCalCmd command, OperationId& operationId) {
-  PendingCommandLockGuard guard;
+  PendingCommandLockGuard guard(0);
   if (!guard) return OPERATION_ERROR_LOCK_BUSY;
   const bool calibrationStateValid = command.is_finish
       ? startval == SAMOVAR_STARTVAL_CALIBRATION && !I2CPumpCalibrating
@@ -812,7 +812,7 @@ static void handle_i2c_stepper_request(AsyncWebServerRequest *request) {
   strncpy(pendingCmd.cmd, command.c_str(), sizeof(pendingCmd.cmd) - 1);
   OperationId operationId = 0;
   const OperationError queueError = queue_pending_i2cstepper(
-      pendingCmd, operationId);
+      pendingCmd, operationId, 0);
   if (queueError != OPERATION_ERROR_NONE) {
     const char *code = queueError == OPERATION_ERROR_LOCK_BUSY
         ? "BUSY"
@@ -1148,7 +1148,7 @@ void WebServerInit(void) {
     }
     const String device = request->getParam("device", true)->value();
     if (device == "stop") {
-      const bool queued = queue_pending_flag(pending_stop_self_test_flag);
+      const bool queued = queue_pending_flag(pending_stop_self_test_flag, false, 0);
       request->send(queued ? 202 : 503, "text/plain", queued ? "STOP" : "BUSY");
       return;
     }
@@ -1371,7 +1371,7 @@ void WebServerInit(void) {
   server.on("/lua", HTTP_GET, [](AsyncWebServerRequest *request) {
     const size_t paramCount = request->params();
     if (paramCount == 0) {
-      if (!queue_pending_flag(pending_lua_start_flag)) {
+      if (!queue_pending_flag(pending_lua_start_flag, false, 0)) {
         send_no_store_response(
             request, 503, "application/json",
             build_error_envelope("BUSY", nullptr, "BUSY"));
@@ -2770,7 +2770,7 @@ void web_command(AsyncWebServerRequest *request) {
       return;
     }
   } else if (action == "reboot") {
-    if (!queue_pending_flag(is_reboot, /*bypassBarrier=*/true)) {
+    if (!queue_pending_flag(is_reboot, /*bypassBarrier=*/true, 0)) {
       send_web_command_response(request, 503, "BUSY");
       return;
     }
@@ -2778,7 +2778,7 @@ void web_command(AsyncWebServerRequest *request) {
     send_web_command_response(request, 200, "OK");
     return;
   } else if (action == "resetwifi") {
-    if (!queue_pending_flag(pending_reset_wifi_flag, /*bypassBarrier=*/true)) {
+    if (!queue_pending_flag(pending_reset_wifi_flag, /*bypassBarrier=*/true, 0)) {
       send_web_command_response(request, 503, "BUSY");
       return;
     }
@@ -2795,17 +2795,17 @@ void web_command(AsyncWebServerRequest *request) {
       send_web_command_response(request, 503, "BUSY");
       return;
     }
-    if (!queue_pending_flag(pending_rescan_ds_flag)) {
+    if (!queue_pending_flag(pending_rescan_ds_flag, false, 0)) {
       send_web_command_response(request, 503, "BUSY");
       return;
     }
   } else if (action == "stopst") {
-    if (!queue_pending_flag(pending_stop_self_test_flag)) {
+    if (!queue_pending_flag(pending_stop_self_test_flag, false, 0)) {
       send_web_command_response(request, 503, "BUSY");
       return;
     }
   } else if (action == "mixer") {
-    if (!queue_pending_value(pending_mixer_flag, pending_mixer_on, boolValue)) {
+    if (!queue_pending_value(pending_mixer_flag, pending_mixer_on, boolValue, 0)) {
       send_web_command_response(request, 503, "BUSY");
       return;
     }
@@ -2814,7 +2814,7 @@ void web_command(AsyncWebServerRequest *request) {
       send_web_command_response(request, 409, "POWER_OFF");
       return;
     }
-    if (!queue_pending_nbk(nbkCommand)) {
+    if (!queue_pending_nbk(nbkCommand, 0)) {
       send_web_command_response(request, 503, "BUSY");
       return;
     }
@@ -2823,7 +2823,7 @@ void web_command(AsyncWebServerRequest *request) {
       send_web_command_response(request, 409, "POWER_OFF");
       return;
     }
-    if (!queue_pending_flag(pending_nbkopt_flag)) {
+    if (!queue_pending_flag(pending_nbkopt_flag, false, 0)) {
       send_web_command_response(request, 503, "BUSY");
       return;
     }
@@ -2850,7 +2850,7 @@ void web_command(AsyncWebServerRequest *request) {
       send_web_command_response(request, 409, "PWM_TOO_LOW");
       return;
     }
-    if (!queue_pending_value(pending_water_temp_flag, pending_water_temp_value, waterPwm)) {
+    if (!queue_pending_value(pending_water_temp_flag, pending_water_temp_value, waterPwm, 0)) {
       send_web_command_response(request, 503, "BUSY");
       return;
     }
@@ -2867,13 +2867,13 @@ void web_command(AsyncWebServerRequest *request) {
       send_web_command_response(request, 409, "NO_SETPOINT");
       return;
     }
-    if (!queue_pending_flag(pending_water_auto_flag)) {
+    if (!queue_pending_flag(pending_water_auto_flag, false, 0)) {
       send_web_command_response(request, 503, "BUSY");
       return;
     }
 #endif
   } else if (action == "pumpspeed") {
-    if (!queue_pending_value(pending_pump_speed_flag, pending_pump_speed_steps, pumpSpeedSteps)) {
+    if (!queue_pending_value(pending_pump_speed_flag, pending_pump_speed_steps, pumpSpeedSteps, 0)) {
       send_web_command_response(request, 503, "BUSY");
       return;
     }
@@ -2891,7 +2891,7 @@ void web_command(AsyncWebServerRequest *request) {
       send_web_command_response(request, 409, "POWER_OFF");
       return;
     }
-    if (!queue_pending_value(pending_voltage_flag, pending_voltage_value, voltage)) {
+    if (!queue_pending_value(pending_voltage_flag, pending_voltage_value, voltage, 0)) {
       send_web_command_response(request, 503, "BUSY");
       return;
     }
@@ -3187,11 +3187,11 @@ void calibrate_command(AsyncWebServerRequest *request) {
 }
 
 void get_data_log(AsyncWebServerRequest *request, String fn) {
-  if (schedule_log_flush_if_needed() != LOG_FLUSH_READY) {
+  if (fn == "data.csv" && schedule_log_flush_if_needed() != LOG_FLUSH_READY) {
     request->send(503, "text/plain", "BUSY");
     return;
   }
-  bool locked = log_file_lock();
+  bool locked = log_file_lock(0);
   if (!locked) {
     request->send(503, "text/plain", "BUSY");
     return;

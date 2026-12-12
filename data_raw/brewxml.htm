@@ -835,12 +835,14 @@ async function set_program(){
 SamovarApp.initTheme();
 document.addEventListener('DOMContentLoaded', function () {
   SamovarApp.initTheme();
-  fetch('/ajax?messageCursor=0').then(function (resp) {
+  SamovarApp.requestWithTimeout('/ajax?messageCursor=0', {}, function (resp) {
     if (!resp.ok) return null;
     return resp.json();
   }).then(function (data) {
     if (data && data.BeerBrewOrder) SamovarApp.setConfiguredBeerBrewOrder(data.BeerBrewOrder);
-  }).catch(function () {});
+  }).catch(function (error) {
+    if (error.name === 'AbortError') SamovarApp.showRequestError('Превышено время ожидания данных пивоварения.');
+  });
 });
 </script>
 </head>
@@ -1022,12 +1024,6 @@ document.addEventListener('DOMContentLoaded', function () {
   }
   function status(message, kind) { var el = byId('beerRecipeStatus'); el.textContent = message || ''; el.dataset.kind = kind || ''; }
   function authHeaders() { return state.catalog === 'my' && state.token ? { Authorization: 'Bearer ' + state.token } : {}; }
-  async function jsonRequest(url, options) {
-    var response = await fetch(url, options || {});
-    var body = await response.json().catch(function () { return {}; });
-    if (!response.ok) throw new Error(body.message || ('HTTP ' + response.status));
-    return body;
-  }
   function catalogUrl() {
     var url = new URL('recipes', API_BASE);
     url.searchParams.set('catalog', state.catalog);
@@ -1041,7 +1037,7 @@ document.addEventListener('DOMContentLoaded', function () {
   async function loadFilters() {
     try {
       var url = new URL('recipes/filters', API_BASE); url.searchParams.set('lang', language);
-      var data = await jsonRequest(url.toString());
+      var data = await SamovarApp.requestJson(url.toString());
       var select = byId('beerRecipeFamily');
       (Array.isArray(data.families) ? data.families : []).forEach(function (entry) {
         state.familyLabel[entry.code] = entry.label;
@@ -1057,7 +1053,7 @@ document.addEventListener('DOMContentLoaded', function () {
     if (state.catalog === 'my' && !state.token) { status(t('noToken'), 'error'); renderList([]); return; }
     status(t('loading'));
     try {
-      var page = await jsonRequest(catalogUrl(), { headers: authHeaders() });
+      var page = await SamovarApp.requestJson(catalogUrl(), { headers: authHeaders() });
       state.total = Number(page.total) || 0;
       renderList(Array.isArray(page.items) ? page.items : []);
       status(t('found', { count: state.total }), 'ok');
@@ -1090,9 +1086,10 @@ document.addEventListener('DOMContentLoaded', function () {
     var generation = ++recipeImportGeneration;
     try {
       var url = new URL('recipes/' + encodeURIComponent(item.slug) + '/beerxml', API_BASE);
-      var response = await fetch(url.toString(), { headers: authHeaders() });
-      if (!response.ok) throw new Error('HTTP ' + response.status);
-      var xml = await response.text();
+      var xml = await SamovarApp.requestWithTimeout(url.toString(), { headers: authHeaders() }, async function (response) {
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        return response.text();
+      });
       if (generation !== recipeImportGeneration) return;
       if (applyRecipeText(xml, "BeerXML", generation)) {
         showRecipeSource(item.name || item.slug);
@@ -1122,7 +1119,7 @@ document.addEventListener('DOMContentLoaded', function () {
   byId('beerRecipeNext').addEventListener('click', function () { if (state.page * state.perPage < state.total) { state.page++; loadCatalog(); } });
 
   localizeCard();
-  jsonRequest('/cheese-recipes-bootstrap', { cache: 'no-store' }).then(function (bootstrap) {
+  SamovarApp.requestJson('/cheese-recipes-bootstrap', { cache: 'no-store' }).then(function (bootstrap) {
     SamovarApp.applyModeNavigation(bootstrap.mode);
     if (Number(bootstrap.mode) !== 2) return;
     state.token = typeof bootstrap.blynkToken === 'string' ? bootstrap.blynkToken : '';

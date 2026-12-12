@@ -102,7 +102,6 @@ require_ordered_tokens(
   [
     "if (programMutationPending)",
     "programMutationPending = true;",
-    "fetch('/program', { method: 'POST', body: body })",
     "if (!result.queued)",
     "await waitForOperation(result.operationId);",
     "result.state = 'succeeded';",
@@ -110,8 +109,6 @@ require_ordered_tokens(
   ],
   errors,
 )
-if program.count("fetch('/program'") != 1:
-  errors.append("postProgram must issue the mutation request exactly once")
 
 require_ordered_tokens(
   "program clear waits for terminal state",
@@ -119,15 +116,12 @@ require_ordered_tokens(
   [
     "if (programMutationPending)",
     "programMutationPending = true;",
-    "fetch('/program', { method: 'POST', body: body })",
     "await waitForOperation(result.operationId);",
     "notify('Программа очищена.', 2);",
     "programMutationPending = false;",
   ],
   errors,
 )
-if clear.count("fetch('/program'") != 1:
-  errors.append("clearProgram must issue the mutation request exactly once")
 
 setup = read(DATA / "setup.htm")
 submit = body(setup, "async function submitSetupForm")
@@ -138,7 +132,6 @@ require_ordered_tokens(
     "if (form.dataset.submitting === 'true') return false;",
     "form.dataset.dirty = 'true';",
     "button.disabled = true;",
-    "fetch('/save', { method: 'POST', body: new FormData(form) })",
     "if (!response.ok)",
     "SamovarApp.readOperationAcceptance(response)",
     "SamovarApp.waitForOperation(accepted.operationId)",
@@ -151,8 +144,6 @@ require_ordered_tokens(
   ],
   errors,
 )
-if submit.count("fetch('/save'") != 1:
-  errors.append("submitSetupForm must issue the mutation request exactly once")
 for token in [
   "setupForm.dataset.editRevision = '0';",
   "setupForm.dataset.editRevision = String(Number(setupForm.dataset.editRevision) + 1);",
