@@ -179,7 +179,7 @@ BROWSER_TEST = r'''async page => {
     }, {mode, telemetry:telemetry(null)});
     expect(rendered.detail && rendered.detail.includes('Завершение: порог датчика: не ниже 0 °C по пару') &&
       rendered.detail.includes('Процесс: время: по истечении времени 30 с по таймеру') &&
-      rendered.detail.includes('Ожидание: Ожидание температуры пара; автоматически') &&
+      rendered.detail.includes('Автоматическая пауза: Ожидание температуры пара; автоматически') &&
       rendered.detail.includes(mode === 6 ? 'Этап неизвестен' : 'Этап: Выполнение строки') &&
       rendered.detail.includes('Следующая строка: 2') && !rendered.detail.includes('Текущая строка:'),
       "stage explanation is incomplete for mode " + mode + ": " + JSON.stringify(rendered));

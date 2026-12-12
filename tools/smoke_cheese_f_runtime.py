@@ -199,7 +199,10 @@ def main() -> int:
     process_body = body("void cheese_proc()")
     convergence = {
         "encoder": "inline void mode_button_press_cheese() {\n  run_cheese_program(ProgramNum + 1);\n}" in REGISTRY,
-        "command dispatcher": "case SAMOVAR_CHEESE_NEXT:\n        run_cheese_program(ProgramNum + 1);" in SAMOVAR,
+        "command dispatcher": (
+            "case SAMOVAR_CHEESE_NEXT:\n        if (PowerOn && Samovar_Mode == SAMOVAR_CHEESE_MODE "
+            "&& !cheeseFinishPending && ProgramNum < ProgramLen) run_cheese_program(ProgramNum + 1);"
+        ) in SAMOVAR,
         "Blynk V12": "SamovarCommands command = mode_start_command(Samovar_Mode);" in BLYNK,
         "web Next": "SamovarCommands command = mode_start_command(Samovar_Mode);" in WEB,
         "Cheese registry command": "SAMOVAR_CHEESE, SAMOVAR_CHEESE_NEXT" in REGISTRY,
