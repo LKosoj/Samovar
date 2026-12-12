@@ -15,6 +15,10 @@ def check(code):
     harness = '''#include <cstdint>
 #include <iostream>
 uint8_t ProgramNum = 0;
+uint8_t ProgramLen = 10;
+bool PowerOn = true;
+const int SAMOVAR_BK_MODE = 3;
+int Samovar_Mode = SAMOVAR_BK_MODE;
 bool bk_work_power_pending = false;
 int changes = 0;
 void run_bk_program(uint8_t n) { ProgramNum = n; ++changes; }
@@ -24,7 +28,9 @@ int main() {
     ProgramNum = n; changes = 0; bk_work_power_pending = true;
     command(); command();
     if (changes != 0 || ProgramNum != n) { std::cerr << "FAIL: ручная команда меняет ёмкость во время ожидания мощности\\n"; return 1; }
-    bk_work_power_pending = false; command();
+    bk_work_power_pending = false; PowerOn = false; command();
+    if (changes != 0 || ProgramNum != n) { std::cerr << "FAIL: переход после остановки изменил ёмкость\\n"; return 1; }
+    PowerOn = true; command();
     if (changes != 1 || ProgramNum != n + 1) { std::cerr << "FAIL: после ожидания переход должен выполняться\\n"; return 1; }
   }
 }
@@ -38,7 +44,7 @@ int main() {
 
 if check(body):
     raise SystemExit(1)
-mutant = body.replace('if (!bk_work_power_pending) ', '', 1)
+mutant = body.replace(' && !bk_work_power_pending', '', 1)
 if mutant == body or check(mutant) == 0:
     raise SystemExit('FAIL: тест не обнаружил отсутствие блокировки')
 print('BK manual pending checks passed')

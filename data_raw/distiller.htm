@@ -35,11 +35,7 @@
           const alcoholText = (value, digits) =>
             typeof value === 'number' && Number.isFinite(value) && value >= 0
               ? value.toFixed(digits) : '—';
-          document.getElementById('SteamTemp').innerHTML = myObj.SteamTemp.toFixed(3);
-          document.getElementById('PipeTemp').innerHTML = myObj.PipeTemp.toFixed(3);
-          document.getElementById('WaterTemp').innerHTML = myObj.WaterTemp.toFixed(3);
-          document.getElementById('TankTemp').innerHTML = myObj.TankTemp.toFixed(3);
-          document.getElementById('ACPTemp').innerHTML = myObj.ACPTemp.toFixed(3);
+          SamovarApp.renderTemperatures(myObj, 3);
           document.getElementById('bme_pressure').innerHTML = myObj.bme_pressure.toFixed(3);
           document.getElementById('start_pressure').innerHTML = myObj.start_pressure.toFixed(3);
           document.getElementById('Status').textContent = myObj.Status;

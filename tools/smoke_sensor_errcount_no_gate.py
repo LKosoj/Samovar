@@ -77,6 +77,14 @@ static SensorsStub sensors;
 @DS_GETVALUE_BODY@
 
 inline bool sensor_reading_valid(const DSSensor& sensor) {@VALID_BODY@}
+inline bool sensor_configured(const DSSensor& sensor) {@CONFIGURED_BODY@}
+inline bool sensor_valid(const DSSensor& sensor) {@SENSOR_VALID_BODY@}
+struct Field { int errorMessage; } kSensorSetupFields[DS_SENSOR_COUNT] = {{0},{1},{2},{3},{4}};
+#define ALARM_MSG 1
+int messageCount[DS_SENSOR_COUNT] = {};
+bool lua_heater_channel_raised() { return false; }
+void SendMsg(int n, int) { messageCount[n]++; }
+void tick_report_sensor_errors() {@REPORT_BODY@}
 
 static int failures = 0;
 static void check(bool condition, const std::string& message) {
@@ -145,6 +153,24 @@ int main() {
   check(SteamSensor.ErrCount == 0, "успешное чтение после серии сбоев обязано обнулить ErrCount");
   check(sensor_reading_valid(SteamSensor), "после восстановления датчик снова обязан быть валидным");
 
+  reset_all(60.0f);
+  DS_getvalue();
+  PowerOn = true;
+  sensors.readings[0] = -55.0f;
+  for (int tick = 1; tick <= 260; ++tick) {
+    DS_getvalue();
+    tick_report_sensor_errors();
+    check(SteamSensor.ErrCount == tick, "уведомление не должно менять счётчик отказов");
+    check(sensor_valid(SteamSensor) == (tick <= 10), "достоверность должна сохранять только первые десять сбоев");
+  }
+  check(messageCount[0] == 3, "уведомления повторяются при длительном отказе");
+  check(sensor_valid(PipeSensor), "другой датчик остаётся исправным");
+  sensors.readings[0] = 61.0f; sensors.readings[1] = -55.0f;
+  DS_getvalue(); tick_report_sensor_errors();
+  check(sensor_valid(SteamSensor) && SteamSensor.ErrCount == 0, "первое успешное чтение восстанавливает датчик");
+  for (int tick = 2; tick <= 11; ++tick) { DS_getvalue(); tick_report_sensor_errors(); }
+  check(!sensor_valid(PipeSensor) && sensor_valid(SteamSensor), "отказ нового управляющего датчика не затрагивает восстановленный");
+
   if (failures != 0) return 1;
   std::cout << "sensor ErrCount no-gate behaviour checks passed\n";
   return 0;
@@ -166,6 +192,9 @@ def build_harness() -> str:
 
     harness = HARNESS_TEMPLATE.replace("@DS_GETVALUE_BODY@", ds_getvalue_block)
     harness = harness.replace("@VALID_BODY@", valid_body)
+    harness = harness.replace("@CONFIGURED_BODY@", extract_function_body(alarm_source, "inline bool sensor_configured"))
+    harness = harness.replace("@SENSOR_VALID_BODY@", extract_function_body(alarm_source, "inline bool sensor_valid"))
+    harness = harness.replace("@REPORT_BODY@", extract_function_body((ROOT / "Samovar.ino").read_text(encoding="utf-8"), "static void tick_report_sensor_errors"))
     return harness
 
 
@@ -206,7 +235,24 @@ def main() -> int:
         )
         sys.stdout.write(run_result.stdout)
         sys.stderr.write(run_result.stderr)
-        return run_result.returncode
+        if run_result.returncode:
+            return run_result.returncode
+        anchor = "lastReportedCount[i] = count;"
+        if harness.count(anchor) != 1:
+            print("FAIL: mutation anchor for sensor report missing", file=sys.stderr)
+            return 1
+        source.write_text(harness.replace(anchor, "sensorList[i]->ErrCount = -110;"), encoding="utf-8")
+        mutation_compile = subprocess.run(["g++", "-std=c++11", "-Wall", "-Wextra", "-Werror", str(source), "-o", str(binary)], capture_output=True, text=True, check=False)
+        if mutation_compile.returncode:
+            print("FAIL: sensor mutation did not compile", file=sys.stderr)
+            sys.stderr.write(mutation_compile.stderr)
+            return 1
+        mutation = subprocess.run([str(binary)], capture_output=True, text=True, check=False)
+        if mutation.returncode == 0 or "уведомление не должно менять счётчик отказов" not in mutation.stderr:
+            print("FAIL: sensor report mutation escaped its behavioural assertion", file=sys.stderr)
+            return 1
+        print("sensor report mutation rejected")
+        return 0
 
 
 if __name__ == "__main__":

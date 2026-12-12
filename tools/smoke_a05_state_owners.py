@@ -530,7 +530,14 @@ uint32_t millis() {
 }
 
 bool sensor_configured(const SensorFixture&) { return true; }
-bool sensor_valid(const SensorFixture&) { return true; }
+static unsigned invalidFixtureMask = 0;
+bool sensor_valid(const SensorFixture& sensor) {
+  if (&sensor == &SteamSensor) return !(invalidFixtureMask & 1);
+  if (&sensor == &PipeSensor) return !(invalidFixtureMask & 2);
+  if (&sensor == &WaterSensor) return !(invalidFixtureMask & 4);
+  if (&sensor == &TankSensor) return !(invalidFixtureMask & 8);
+  return &sensor != &ACPSensor || !(invalidFixtureMask & 16);
+}
 bool beer_control_sensor(uint8_t sensorId, const SensorFixture*& sensor, const char*& name) {
   static const char* names[] = {"tank", "water", "pipe", "steam", "acp"};
   static const SensorFixture* sensors[] = {&TankSensor, &WaterSensor, &PipeSensor, &SteamSensor, &ACPSensor};
@@ -993,6 +1000,13 @@ int main() {
       }
     }
   }
+  for (unsigned mask : {1U, 2U, 4U, 8U, 16U, 21U, 0U}) {
+    invalidFixtureMask = mask;
+    AjaxTelemetrySnapshot reading{};
+    if (captureAjaxTelemetrySnapshot(0, reading) != RUNTIME_AJAX_SNAPSHOT_OK || reading.invalidTemps != mask) {
+      std::cerr << "invalidTemps must reflect each sensor and its recovery"; return 70;
+    }
+  }
   std::cout << before << '\n';
   return 0;
 }
@@ -1001,7 +1015,7 @@ int main() {
 
 EXPECTED_DEFAULT = (
     '{"bme_temp":1.250,"bme_pressure":760.000,"start_pressure":755.500,'
-    '"crnt_tm":"clock\\"x","stm":"01:02:03","SteamTemp":78.125,'
+    '"crnt_tm":"clock\\"x","stm":"01:02:03","invalidTemps":0,"SteamTemp":78.125,'
     '"PipeTemp":77.250,"WaterTemp":20.500,"TankTemp":89.750,'
     '"ACPTemp":30.000,"CheesePhRaw":2048,"CheesePhRawValid":1,"CheesePh":5.250,"CheesePhValid":1,'
     '"CheeseWorkSeconds":75,"CheeseTimeoutRemainingSeconds":1725,'

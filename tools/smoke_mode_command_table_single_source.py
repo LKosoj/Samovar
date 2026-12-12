@@ -7,14 +7,14 @@ mode_registry.h хранит таблицу powerOnCommand/startCommand толь
 Blynk.ino BLYNK_WRITE(V12), lua.h lua_wrapper_set_power/lua_wrapper_set_next_program) дублировали эту
 таблицу рукописным if/else по Samovar_Mode. Тест вытаскивает РЕАЛЬНЫЕ тела
 этих функций и проверяет:
-  1. каждое тело вызывает mode_power_on_command(...) или mode_start_command(...);
+  1. Lua setPower ставит явную команду в очередь, остальные точки вызывают
+     mode_power_on_command(...) или mode_start_command(...);
   2. в теле нет рукописных литералов команд конкретных режимов; единственное
      исключение — SAMOVAR_NBK в обработчике явного ON, потому что это
      compile-time отказ в сборке без регулятора мощности;
   3. в lua_wrapper_set_next_program гвард "if (!PowerOn) return 0;" стоит
-     раньше вызова mode_start_command(...) - иначе Lua-скрипт без активной
-     сессии мог бы принудительно переключить Samovar_Mode (см. mode_registry.h
-     mode_apply_power_on_command);
+     раньше вызова mode_start_command(...), чтобы в простое не ставить
+     переход к следующему шагу в очередь;
   4. сама карта "режим -> (powerOnCommand, startCommand)" в mode_registry.h
      совпадает с ожидаемой. После [П4] одна строка таблицы управляет сразу
      четырьмя точками входа (веб, Blynk, меню, Lua), поэтому случайная правка
@@ -61,7 +61,12 @@ def read_text(name: str) -> str:
 def check_body(label: str, body: str) -> None:
     if not body:
         return
-    if not any(call in body for call in REGISTRY_CALLS):
+    if label == "lua_wrapper_set_power":
+        require_ordered_tokens(label, body, [
+            "a ? SAMOVAR_POWER_ON : SAMOVAR_POWER_OFF",
+            "queue_samovar_command(command,",
+        ], errors)
+    elif not any(call in body for call in REGISTRY_CALLS):
         errors.append(
             f"{label} does not call mode_power_on_command()/mode_start_command() "
             "- looks like the registry lookup was removed"
@@ -90,11 +95,7 @@ targets = [
         "static void process_explicit_power_on_command()",
     ),
     ("BLYNK_WRITE(V12)", blynk_source, "BLYNK_WRITE(V12)"),
-    (
-        "lua_wrapper_set_power",
-        lua_source,
-        "static int lua_wrapper_set_power(lua_State *lua_state)",
-    ),
+    ("lua_wrapper_set_power", lua_source, "static int lua_wrapper_set_power(lua_State *lua_state)"),
     (
         "lua_wrapper_set_next_program",
         lua_source,

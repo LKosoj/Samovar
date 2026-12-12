@@ -12,11 +12,7 @@
 переключатель, а
 power=0/power=1 всегда ставят явную команду:
   - power=0 -> SAMOVAR_POWER_OFF (идемпотентное выключение, НЕ переключатель);
-  - power=1 при выключенном нагреве -> mode_power_on_command(Samovar_Mode)
-    (та же команда включения, что и для start/distiller/... для этого режима);
-  - power=1 при уже включённом нагреве -> команда НЕ ставится вовсе (иначе
-    mode_power_on_command для ректификации/Сувида/Lua возвращает тот же
-    SAMOVAR_POWER-переключатель и выключила бы нагрев - тот же баг наоборот).
+  - power=1 -> SAMOVAR_POWER_ON. Состояние проверяется при исполнении.
 
 Тест вытаскивает РЕАЛЬНЫЕ тела обеих веток action == "power" из WebServer.ino
 (парсинг значения и диспетчеризацию команды) через extract_braced_block_after
@@ -70,7 +66,7 @@ HARNESS_TEMPLATE = r'''
 
 #include "numeric_parse.h"
 
-enum SamovarCommands {SAMOVAR_NONE, SAMOVAR_START, SAMOVAR_POWER, SAMOVAR_RESET, CALIBRATE_START, CALIBRATE_STOP, SAMOVAR_PAUSE, SAMOVAR_CONTINUE, SAMOVAR_SETBODYTEMP, SAMOVAR_DISTILLATION, SAMOVAR_BEER, SAMOVAR_BEER_NEXT, SAMOVAR_BK, SAMOVAR_NBK, SAMOVAR_SELF_TEST, SAMOVAR_DIST_NEXT, SAMOVAR_NBK_NEXT, SAMOVAR_POWER_OFF};
+enum SamovarCommands {SAMOVAR_NONE, SAMOVAR_START, SAMOVAR_POWER, SAMOVAR_RESET, CALIBRATE_START, CALIBRATE_STOP, SAMOVAR_PAUSE, SAMOVAR_CONTINUE, SAMOVAR_SETBODYTEMP, SAMOVAR_DISTILLATION, SAMOVAR_BEER, SAMOVAR_BEER_NEXT, SAMOVAR_BK, SAMOVAR_NBK, SAMOVAR_SELF_TEST, SAMOVAR_DIST_NEXT, SAMOVAR_NBK_NEXT, SAMOVAR_POWER_OFF, SAMOVAR_POWER_ON};
 enum SAMOVAR_MODE {SAMOVAR_RECTIFICATION_MODE, SAMOVAR_DISTILLATION_MODE, SAMOVAR_BEER_MODE, SAMOVAR_BK_MODE, SAMOVAR_NBK_MODE, SAMOVAR_SUVID_MODE, SAMOVAR_LUA_MODE};
 
 // Мини-строка вместо Arduino String - извлечённая ветка использует только
@@ -203,23 +199,19 @@ int main() {
   check(lastQueuedCommand == SAMOVAR_POWER_OFF, "D: power=0 при PowerOn=false тоже должен поставить SAMOVAR_POWER_OFF");
   check(modePowerOnCommandCalls == 0, "D: mode_power_on_command не должен вызываться");
 
-  // E: power=1 при PowerOn=false -> mode_power_on_command(Samovar_Mode).
+  // E: явное включение при выключенном нагреве.
   PowerOn = false;
   run_power_action("1");
-  check(lastQueuedCommand == SAMOVAR_DISTILLATION, "E: power=1 при PowerOn=false должен поставить mode_power_on_command()");
-  check(modePowerOnCommandCalls == 1, "E: mode_power_on_command должен быть вызван ровно один раз");
+  check(lastQueuedCommand == SAMOVAR_POWER_ON, "E: ожидается SAMOVAR_POWER_ON");
+  check(modePowerOnCommandCalls == 0, "E: выбор режима должен быть отложен");
 
-  // F (ключевой): power=1 при PowerOn=true -> команда НЕ ставится вовсе
-  // (иначе mode_power_on_command для ректификации/Сувида/Lua вернула бы тот
-  // же переключатель SAMOVAR_POWER и выключила бы уже включённый нагрев).
-  // Ответ должен остаться честными 200, а НЕ 503 - это и проверяет guard
-  // "command != SAMOVAR_NONE" перед queue_samovar_command().
+  // F: состояние может измениться до обработки команды в очереди.
   PowerOn = true;
   run_power_action("1");
-  check(queueCalls == 0, "F: power=1 при уже включённом нагреве не должен ставить никакую команду в очередь");
+  check(queueCalls == 1 && lastQueuedCommand == SAMOVAR_POWER_ON, "F: ожидается одна явная команда SAMOVAR_POWER_ON");
   check(modePowerOnCommandCalls == 0, "F: mode_power_on_command не должен вызываться, нагрев уже включён");
   check(responseCalls == 1 && lastResponseStatus == 200,
-        "F: ответ должен быть честным 200 (нет-оп), а НЕ 503 BUSY");
+        "F: успешная постановка в очередь должна вернуть 200");
 
   if (failures != 0) return 1;
   std::cout << "web_command power action smoke checks passed\n";

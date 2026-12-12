@@ -349,11 +349,7 @@
       document.getElementById('crnt_tm').textContent = data.crnt_tm || '';
       document.getElementById('version').textContent = data.version || '';
       document.getElementById('stm').textContent = data.stm || '';
-      document.getElementById('SteamTemp').textContent = Number(data.SteamTemp || 0).toFixed(2);
-      document.getElementById('PipeTemp').textContent = Number(data.PipeTemp || 0).toFixed(2);
-      document.getElementById('WaterTemp').textContent = Number(data.WaterTemp || 0).toFixed(2);
-      document.getElementById('TankTemp').textContent = Number(data.TankTemp || 0).toFixed(2);
-      document.getElementById('ACPTemp').textContent = Number(data.ACPTemp || 0).toFixed(2);
+      SamovarApp.renderTemperatures(data, 2);
       document.getElementById('Status').textContent = data.Status || '';
       document.getElementById('bme_temp').textContent = data.bme_temp;
       document.getElementById('heap').textContent = data.heap;
@@ -440,7 +436,7 @@
     }
 
     function currentSensorTemperature(row, data) {
-      return Number(data[['TankTemp','WaterTemp','PipeTemp','SteamTemp','ACPTemp'][Number(row[5])]] || 0).toFixed(2);
+      return SamovarApp.temperatureText(data, ['TankTemp','WaterTemp','PipeTemp','SteamTemp','ACPTemp'][Number(row[5])], 2);
     }
 
     function secondsText(value) {

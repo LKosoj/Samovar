@@ -7,6 +7,8 @@
 #include "runtime_helpers.h"
 #include "safety_transition.h"
 
+extern portMUX_TYPE emergencyStopMux;
+
 #ifdef USE_WATER_PUMP
 #include "pumppwm.h"
 #endif
@@ -1318,12 +1320,15 @@ static int lua_wrapper_pinMode(lua_State *lua_state) {
     return luaL_error(lua_state, "LUA_PIN is reserved for cheese pH sensor");
   }
   if (a == RELE_CHANNEL1 || a == RELE_CHANNEL4 || a == RELE_CHANNEL3 || a == RELE_CHANNEL2 || a == LUA_PIN) {
-    if (lua_pin_is_heater_channel(a) && heater_safety_latched()) {
+    const bool heaterPin = lua_pin_is_heater_channel(a);
+    if (heaterPin) portENTER_CRITICAL(&emergencyStopMux);
+    if (heaterPin && heater_safety_latched()) {
       // Защёлка взведена: pinMode(INPUT) отдал бы пин подтяжке платы в обход
       // защёлки, поэтому молча игнорируем; luaL_error оборвал бы весь чанк.
     } else {
       pinMode(a, b);
     }
+    if (heaterPin) portEXIT_CRITICAL(&emergencyStopMux);
   }
   return 0;
 }
@@ -1353,7 +1358,9 @@ static int lua_wrapper_digitalWrite(lua_State *lua_state) {
     // клапан у всех на конфигурации по умолчанию (releN=false), поэтому поведение
     // зафиксировано тестом. Полярность-зависимое управление реле — это отдельная новая
     // функция, а не смена смысла digitalWrite.
-    if (lua_pin_is_heater_channel(a) && heater_safety_latched()) {
+    const bool heaterPin = lua_pin_is_heater_channel(a);
+    if (heaterPin) portENTER_CRITICAL(&emergencyStopMux);
+    if (heaterPin && heater_safety_latched()) {
       // Защёлка аварийного отключения нагрева взведена. C++-тракт уже погасил эти
       // каналы и сам их не подаст, пока защёлка не снята. Lua пишет сырым значением
       // мимо releN-инверсии, поэтому по b нельзя отличить "включить" от "выключить";
@@ -1376,6 +1383,7 @@ static int lua_wrapper_digitalWrite(lua_State *lua_state) {
       digitalWrite(a, b);
 #endif
     }
+    if (heaterPin) portEXIT_CRITICAL(&emergencyStopMux);
   }
   return 0;
 }
@@ -1541,17 +1549,9 @@ static int lua_wrapper_set_power(lua_State *lua_state) {
   int a = lua_check_truncated_arg(lua_state, 1);
   if (!lua_state_mutation_allowed()) return lua_reject_state_mutation(lua_state);
   if (lua_simulation_enabled()) return lua_reject_actuator_mutation(lua_state);
-  SamovarCommands command = SAMOVAR_NONE;
-
-  if (a && !PowerOn) {
-    command = mode_power_on_command(Samovar_Mode);
-  } else if (!a && PowerOn)
-    command = SAMOVAR_POWER;
-
-  if (command != SAMOVAR_NONE) {
-    if (!queue_samovar_command(command, pdMS_TO_TICKS(100))) {
-      return luaL_error(lua_state, "Samovar command queue busy");
-    }
+  const SamovarCommands command = a ? SAMOVAR_POWER_ON : SAMOVAR_POWER_OFF;
+  if (!queue_samovar_command(command, pdMS_TO_TICKS(100))) {
+    return luaL_error(lua_state, "Samovar command queue busy");
   }
 
   return 0;

@@ -6,7 +6,7 @@ data_raw/partials/program_table_dist.htm для таблицы программ�
 задаёт переменная PROGRAM_STEAM_COLUMN, которую страница объявляет ДО
 <!--#include-->: false - 4 колонки (дистилляция), true - 5-я колонка "Т пара"
 (БК, уставка охлаждения дефлегматора). Плюс на bk.htm добавлен бейдж "Вода:
-авто/вручную" и кнопка "Автомат" (шлёт /command waterauto=1), а также
+авто/вручную" и кнопка "Автомат" (шлёт /command waterauto=1&mode=3), а также
 подсказка про необходимость ШИМ-насоса, когда поле wp_spd вовсе отсутствует
 в /ajax (сборка без USE_WATER_PUMP).
 
@@ -18,7 +18,7 @@ data_raw/partials/program_table_dist.htm для таблицы программ�
      "Т пара"), сериализация строки в WProgram из 5 полей.
   3. Бейдж/кнопка "Автомат": авто-режим показывает уставку, ручной режим с
      PowerOn=1 и uставкой>0 показывает кнопку, ручной режим без права на
-     авто (уставка=0) кнопку прячет; клик по кнопке шлёт ровно "waterauto=1"
+     авто (уставка=0) кнопку прячет; клик по кнопке шлёт ровно "waterauto=1&mode=3"
      и корректно показывает текст отказа NOT_RUNNING через COMMAND_TOKENS.
   4. Подсказка про насос: без wp_spd в /ajax скрыт блок управления водой и
      показана подсказка; с wp_spd - наоборот.
@@ -229,8 +229,8 @@ BROWSER_TEST = r'''async page => {
     const list = document.getElementById('messages');
     return list && list.textContent.includes('Программа БК не выполняется.');
   }, null, { timeout: 5000 });
-  if (commandPosts.length !== 1 || commandPosts[0] !== 'waterauto=1') {
-    fail('клик "Автомат" отправил не "waterauto=1": ' + JSON.stringify(commandPosts));
+  if (commandPosts.length !== 1 || commandPosts[0] !== 'waterauto=1&mode=3') {
+    fail('клик "Автомат" отправил не "waterauto=1&mode=3": ' + JSON.stringify(commandPosts));
   }
 
   // --- 3c. Ручной режим, кнопка недоступна (уставка=0) ---
@@ -263,6 +263,8 @@ def main() -> int:
         temp = Path(temp_dir)
         site = temp / "site"
         render_site(site)
+        bootstrap = site / "ui-bootstrap"
+        bootstrap.write_text(json.dumps({**json.loads(bootstrap.read_text()), "mode": 3}))
         handler = functools.partial(QuietHandler, directory=str(site))
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)

@@ -251,9 +251,8 @@ inline bool mode_apply_power_on_command(SamovarCommands command) {
     return false;
   }
   if (command == SAMOVAR_START) {
-    // [P7 п.1] SAMOVAR_START не должен молча перезапускать чужую активную сессию
-    // (другой режим уже работает) - вместо форсированного переключения режима отказываем.
-    if (Samovar_Mode != SAMOVAR_RECTIFICATION_MODE && program_update_session_active()) {
+    // Отложенный старт не должен возвращать прежний режим даже в простое.
+    if (Samovar_Mode != SAMOVAR_RECTIFICATION_MODE) {
       SendMsg(TR(MREG_START_UNAVAILABLE_MODE, "Команда запуска недоступна в текущем режиме"), WARNING_MSG);
       return false;
     }
@@ -266,8 +265,8 @@ inline bool mode_apply_power_on_command(SamovarCommands command) {
   const ModeOps* ops = mode_ops_by_power_on_command(command);
   if (ops == nullptr || ops->activeStatus <= SAMOVAR_STATUS_IDLE) return false;
 
-  // [P7 п.1] Аналогичный guard для табличных режимов: чужая активная сессия не даёт стартовать.
-  if (ops->mode != Samovar_Mode && program_update_session_active()) {
+  // Для команд из таблицы также сверяем режим в момент исполнения.
+  if (ops->mode != Samovar_Mode) {
     SendMsg(TR(MREG_START_UNAVAILABLE_MODE, "Команда запуска недоступна в текущем режиме"), WARNING_MSG);
     return false;
   }

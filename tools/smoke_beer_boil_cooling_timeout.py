@@ -31,7 +31,7 @@ from smoke_helpers import extract_braced_block_after, extract_function_body
 ROOT = Path(__file__).resolve().parents[1]
 
 GATE_TOKEN = "if (beerManualPause && (currentType == 'M'"
-BOIL_DETECT_TOKEN = "if (begintime == 0) {\n      //Определяем начало кипения"
+BOIL_DETECT_TOKEN = "if (begintime == 0 || beerBoilReconfirm) {\n      //Определяем начало кипения"
 COOL_TIMEOUT_TOKEN = "if (beer_stage_elapsed_ms(millis()) >= BEER_COOL_TIMEOUT_MS) {"
 
 HARNESS_TEMPLATE = r'''
@@ -47,6 +47,9 @@ using ProgramType = char;
 constexpr int NOTIFY_MSG = 2;
 
 static bool beerManualPause = false;
+static bool beerBoilReconfirm = false;
+static float tempDelta = 0;
+static void beer_update_stage_idle(char, float, float, unsigned long) {}
 static ProgramType currentType = 'B';
 static unsigned long beerBoilActiveAccumMs = 0;
 static unsigned long beerMixerPauseSinceMs = 0;  // [Дефект 2 code review] см. beer.h
@@ -91,6 +94,7 @@ static void check(bool condition, const char* message) {
 
 static void reset_fixture() {
   beerManualPause = false;
+  beerBoilReconfirm = false;
   currentType = 'B';
   beerBoilActiveAccumMs = 0;
   beerMixerPauseSinceMs = 0;
@@ -147,6 +151,14 @@ int main() {
   check(afterGateReached == 1, "РЕГРЕСС: после снятия паузы тик должен снова доходить до кода строки");
   check(beerBoilActiveAccumMs == 1000, "РЕГРЕСС: после снятия паузы таймаут должен снова тикать");
 
+  reset_fixture(); begintime = 100; beerBoilReconfirm = true;
+  beerBoilActiveAccumMs = BEER_BOIL_TIMEOUT_MS - 1000;
+  run_boil_tick();
+  check(abortCalls == 1, "repeat boiling must stop after the same 120 minute limit");
+  reset_fixture(); begintime = 100; beerBoilReconfirm = true; msgfl = false;
+  boilingReached = true; run_boil_tick();
+  check(!beerBoilReconfirm && begintime == 100 && !msgfl && sendMsgCalls == 0,
+        "confirmed boiling must keep elapsed time and hop notification state");
   if (failures != 0) return 1;
   std::cout << "beer boil timeout (П13) behaviour checks passed\n";
   return 0;

@@ -169,7 +169,7 @@ def run_harness(body: str, name: str, with_power: bool = False, show_output: boo
 
 def main() -> int:
     samovar_h = (ROOT / "Samovar.h").read_text(encoding="utf-8")
-    if "SAMOVAR_CHEESE_NEXT, SAMOVAR_POWER_ON}" not in samovar_h:
+    if "SAMOVAR_CHEESE_NEXT, SAMOVAR_POWER_ON," not in samovar_h:
         print("FAIL: SAMOVAR_POWER_ON must be appended after existing commands", file=sys.stderr)
         return 1
     source = strip_cpp_comments((ROOT / "Samovar.ino").read_text(encoding="utf-8"))

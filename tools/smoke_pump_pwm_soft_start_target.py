@@ -75,6 +75,7 @@ enum ActuatorCommandResult : uint8_t {
 #endif
 
 static bool pump_started = false;
+static float pump_requested_duty = 0;
 static int8_t wp_count = 0;
 static uint16_t water_pump_speed = 0;
 static bool mode_switch_barrier_active = false;

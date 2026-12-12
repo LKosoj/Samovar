@@ -23,6 +23,7 @@ extern char latched_emergency_stop_reason[EMERGENCY_STOP_REASON_LEN];
 // подтверждённым нулём скорости. Пока взведён, секундный тикер (Samovar.ino,
 // сразу после refresh_i2c_stepper_cache) повторяет попытку по свежему кэшу шины.
 static volatile bool i2c_pump_stop_unconfirmed = false;
+static volatile bool i2c_pump_relay_stop_unconfirmed = false;
 
 inline bool samovar_process_active() {
   return PowerOn || startval != SAMOVAR_STARTVAL_IDLE || SamovarStatusInt != SAMOVAR_STATUS_IDLE;
@@ -118,23 +119,50 @@ inline void request_emergency_stop(const String& reason) {
 }
 
 // [T13] Пытается остановить дозирующий насос по I2C с обязательным
-// подтверждением (stop_i2c_pump_confirmed). Неудача взводит латч и один раз
+// подтверждением команды STOP. Неудача взводит латч и один раз
 // пишет код отказа в журнал; удача снимает латч. Общая точка входа для
 // perform_emergency_stop() (первая попытка) и retry_i2c_pump_stop_if_unconfirmed()
 // (повторы из секундного тикера).
-inline void attempt_i2c_pump_emergency_stop() {
-  if (stop_i2c_pump_confirmed()) {
-    i2c_pump_stop_unconfirmed = false;
+inline void attempt_i2c_pump_emergency_stop(I2CStepperDevice* selected = nullptr,
+                                            I2CStepperDevice* lost = nullptr) {
+  static uint8_t pumpAddresses[2] = {};
+  I2CStepperDevice* requested[2] = {selected, lost};
+  for (uint8_t i = 0; i < 2; i++) {
+    if (!requested[i]) continue;
+    const uint8_t address = requested[i]->address;
+    if (pumpAddresses[0] == address || pumpAddresses[1] == address) continue;
+    if (!pumpAddresses[0]) pumpAddresses[0] = address;
+    else if (!pumpAddresses[1]) pumpAddresses[1] = address;
+  }
+  bool unconfirmed = false;
+  for (uint8_t i = 0; i < 2; i++) {
+    if (!pumpAddresses[i]) continue;
+    I2CStepperDevice* pump = i2c_stepper_device(pumpAddresses[i]);
+    if (pump && i2c_stepper_stop(*pump)) {
+      if (i2cStepperLostPumpAddress == pumpAddresses[i]) i2cStepperLostPumpAddress = 0;
+      pumpAddresses[i] = 0;
+    } else {
+      unconfirmed = true;
+    }
+  }
+  if (unconfirmed && !i2c_pump_stop_unconfirmed) WriteConsoleLog(F("i2c_pump_stop_unconfirmed"));
+  i2c_pump_stop_unconfirmed = unconfirmed;
+}
+
+inline void attempt_i2c_pump_relay_emergency_stop() {
+  if (!i2cStepperPumpRelayAddress || set_mixer_pump_target(0)) {
+    i2c_pump_relay_stop_unconfirmed = false;
     return;
   }
-  if (!i2c_pump_stop_unconfirmed) WriteConsoleLog(F("i2c_pump_stop_unconfirmed"));
-  i2c_pump_stop_unconfirmed = true;
+  if (!i2c_pump_relay_stop_unconfirmed) WriteConsoleLog(F("i2c_pump_relay_stop_unconfirmed"));
+  i2c_pump_relay_stop_unconfirmed = true;
 }
 
 // [T13] Повтор из секундного тикера: пока латч взведён, насос мог остаться
 // включённым - повторяем останов по свежему кэшу I2C, пока плата не подтвердит.
 inline void retry_i2c_pump_stop_if_unconfirmed() {
   if (i2c_pump_stop_unconfirmed) attempt_i2c_pump_emergency_stop();
+  if (i2c_pump_relay_stop_unconfirmed) attempt_i2c_pump_relay_emergency_stop();
 }
 
 inline void stop_emergency_cooling() {
@@ -165,12 +193,18 @@ inline void perform_emergency_stop() {
 
   if (send_reason) SendMsg(String(reason), ALARM_MSG);
 
+  I2CStepperDevice* mixer = i2c_stepper_selected_mixer();
+  I2CStepperDevice* pump = i2c_stepper_selected_pump();
+  I2CStepperDevice* lostPump = nullptr;
+  if (i2cStepperLostPumpAddress) lostPump = i2c_stepper_device(i2cStepperLostPumpAddress);
   if (Samovar_Mode == SAMOVAR_NBK_MODE) nbk_emergency_finish();
 
   set_power(false);
   stop_emergency_cooling();
   stopService();
-  attempt_i2c_pump_emergency_stop();
+  attempt_i2c_pump_emergency_stop(pump, lostPump);
+  if (mixer && !i2c_stepper_stop(*mixer)) WriteConsoleLog(F("i2c_mixer_stop_unconfirmed"));
+  attempt_i2c_pump_relay_emergency_stop();
 
   // Мешалка (beer.h): обе штатные точки её выключения - beer_stage_tick() и
   // check_mixer_state() - начинаются с проверки взведённого аварийного латча

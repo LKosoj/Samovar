@@ -177,10 +177,7 @@
 
     function renderTelemetry(myObj) {
         {
-          document.getElementById('SteamTemp').innerHTML = myObj.SteamTemp.toFixed(1);
-          document.getElementById('WaterTemp').innerHTML = myObj.WaterTemp.toFixed(1);
-          document.getElementById('TankTemp').innerHTML = myObj.TankTemp.toFixed(1);
-          document.getElementById('ACPTemp').innerHTML = myObj.ACPTemp.toFixed(1);
+          SamovarApp.renderTemperatures(myObj, 1);
           document.getElementById('Status').textContent = myObj.Status;
           document.getElementById('opt_power_volt').innerHTML = myObj.current_power_volt;
           document.getElementById('WFtotalMl').innerHTML = (myObj.WFtotalMl / 1000).toFixed(2);
@@ -202,7 +199,7 @@
           }
 
           if (myObj.hasOwnProperty('PipeTemp') && myObj.PipeTemp !== undefined) {
-            document.getElementById('BragaTemp').innerHTML = myObj.PipeTemp.toFixed(1);
+            document.getElementById('BragaTemp').innerHTML = SamovarApp.temperatureText(myObj, 'PipeTemp', 1);
           } else {
             document.getElementById('BragaTemp_block').style = "display: none"
           }

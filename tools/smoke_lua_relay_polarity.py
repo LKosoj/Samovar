@@ -51,11 +51,18 @@ HARNESS_TEMPLATE = r'''
 struct SamSetupType { bool rele1; bool rele2; bool rele3; bool rele4; };
 static SamSetupType SamSetup;
 
+static int emergencyStopMux;
+static bool locked = false;
+static bool unsafeHeaterAccess = false;
+#define portENTER_CRITICAL(mux) (void)(mux), locked = true
+#define portEXIT_CRITICAL(mux) (void)(mux), locked = false
+
 static int lastPin = -1;
 static int lastVal = -1;
 static int writeCalls = 0;
 
 static void digitalWrite(int pin, int val) {
+  if ((pin == RELE_CHANNEL1 || pin == RELE_CHANNEL4) && !locked) unsafeHeaterAccess = true;
   lastPin = pin;
   lastVal = val;
   writeCalls++;
@@ -70,6 +77,7 @@ static int pinModeCalls = 0;
 // lua_wrapper_pinMode, и если бы pinMode() была static, потерянный мутацией вызов
 // ловился бы как -Wunused-function, а не как содержательный assert-провал.
 inline void pinMode(int pin, int mode) {
+  if ((pin == RELE_CHANNEL1 || pin == RELE_CHANNEL4) && !locked) unsafeHeaterAccess = true;
   lastPinModePin = pin;
   lastPinModeMode = mode;
   pinModeCalls++;
@@ -81,7 +89,7 @@ static bool g_heaterSafetyLatched = false;
 // «убрать вызов предиката из тела digitalWrite/pinMode» ловилась бы как ошибка
 // компилятора об unused-function, а не как содержательный assert-провал — это
 // маскирует смысл мутационной проверки.
-inline bool heater_safety_latched() { return g_heaterSafetyLatched; }
+inline bool heater_safety_latched() { if (!locked) unsafeHeaterAccess = true; return g_heaterSafetyLatched; }
 
 inline bool lua_pin_is_heater_channel(int pin) {
 @HEATER_PREDICATE_BODY@
@@ -294,6 +302,7 @@ int main() {
   check(!lua_heater_channel_raised(), "защёлка взведена: учёт обязан сброситься в false вместе с реальным пином");
   g_heaterSafetyLatched = false;
 
+  check(!unsafeHeaterAccess, "heater checks and writes must hold emergency lock");
   if (failures != 0) return 1;
   std::cout << "lua_wrapper_digitalWrite/lua_wrapper_pinMode raw relay contract checks passed\n";
   return 0;

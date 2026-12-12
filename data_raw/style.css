@@ -227,6 +227,8 @@ a { color: var(--accent); }
   text-decoration: none;
   white-space: nowrap;
 }
+.header-mode { color: var(--text-muted); font-size: 13px; }
+.header-mode:empty { display: none; }
 .brand svg { width: 26px; height: 26px; flex: 0 0 auto; }
 .brand small { font-weight: 500; font-size: 12px; color: var(--text-muted); }
 .spacer { flex: 1; }
@@ -466,6 +468,8 @@ a { color: var(--accent); }
   margin: 0 auto;
 }
 .scheme .tag { font: 600 13px/1 -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; fill: var(--text-strong); font-variant-numeric: tabular-nums; }
+.scheme .tag:has(> tspan[data-tele$="Temp"]) { font-size: 14px; transform: translateY(1.2px); }
+.scheme .tag-lbl:has(+ .tag > tspan[data-tele$="Temp"]) { font-size: 8.5px; transform: translateY(-1px); }
 .scheme .tag-bg { fill: var(--bg-form); stroke: var(--line); }
 .scheme .tag-lbl { font: 500 9.5px/1 -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; fill: var(--text-muted); letter-spacing: 0.04em; text-transform: uppercase; }
 .scheme .tag-sm { font-size: 11px; }
@@ -891,6 +895,14 @@ form.mode-form {
 .button.primary { background: var(--accent-hover); border-color: var(--copper); }
 .button.danger { background: var(--bg-form); color: var(--state-danger-bg); border-color: var(--state-danger-bg); }
 .button.danger:hover { background: var(--detector-alarm-bg); color: var(--state-danger-bg); }
+.button[data-idle-disabled="1"]:disabled {
+  /* Страница задаёт фон паузы прямо на кнопке. */
+  background-color: var(--bg-tab) !important;
+  color: var(--text-muted);
+  border-color: var(--line);
+  cursor: not-allowed;
+  box-shadow: none;
+}
 
 /* Боковые отступы кнопка получает от .button ниже по файлу: они прибавлялись к
    её ширине и выносили её за контейнер на 11px. */
@@ -1711,6 +1723,12 @@ form h2 { font-weight: 600; margin: 10px 0; }
   .toasts { left: 12px; right: 12px; width: auto; }
 }
 
+@media (max-width: 360px) {
+  .sec-actions { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .grid, .mode-form > .tabcontent.panel { padding-bottom: 145px; }
+  .tooltip .tooltiptext { bottom: calc(132px + env(safe-area-inset-bottom)); }
+}
+
 @media (max-width: 600px) {
   body { font-size: 14px; }
   form { padding: 8px; }
@@ -1829,3 +1847,7 @@ form h2 { font-weight: 600; margin: 10px 0; }
 .mode-form > #I2CPump.tabcontent.panel { max-width: 640px; box-sizing: border-box; }
 .i2c-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
 .i2c-actions .button { margin: 0; }
+
+@media (max-width: 360px) {
+  .sec-actions .button { min-height: 44px; }
+}

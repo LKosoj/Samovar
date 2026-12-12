@@ -29,7 +29,7 @@ from smoke_helpers import extract_braced_block_after, extract_function_body, str
 
 ROOT = Path(__file__).resolve().parents[1]
 
-BOIL_DETECT_TOKEN = "if (begintime == 0) {\n      //Определяем начало кипения"
+BOIL_DETECT_TOKEN = "if (begintime == 0 || beerBoilReconfirm) {\n      //Определяем начало кипения"
 HOP_REMINDER_TOKEN = "if (begintime > 0 && msgfl && (beer_stage_elapsed_ms(millis())"
 BOTTOM_TRANSITION_TOKEN = "if (begintime > 0 && (currentType == 'B' || currentType == 'P' || currentType == 'F')"
 ROW_ENTRY_RESET_TOKEN = (
@@ -58,6 +58,9 @@ static unsigned long beerStageIdleAccumMs = 0;
 static unsigned long fakeMillis = 0;
 unsigned long millis() { return fakeMillis; }
 
+static bool beerBoilReconfirm = false;
+static float tempDelta = 0;
+static void beer_update_stage_idle(char, float, float, unsigned long) {}
 static bool boilingReached = false;
 bool isBoilingStarted(float) { return boilingReached; }
 
@@ -99,8 +102,9 @@ void run_beer_program(unsigned char num) {
 
 // Тик по строке 'B' - реальный код (детекция кипения + напоминание про хмель).
 static void run_boil_row_tick() {
+  const char currentType = 'B'; const unsigned long nowMs = millis();
 @CONTINUE_GLUE@
-  if (begintime == 0) {
+  if (begintime == 0 || beerBoilReconfirm) {
 @BOIL_DETECT@
   }
 @HOP_REMINDER@
@@ -162,6 +166,13 @@ int main() {
   run_boil_row_tick();
   run_boil_row_tick();
   check(hopStepperCalls == 1, "РЕГРЕСС: напоминание про хмель не должно повторяться, пока msgfl погашен");
+
+  beerBoilReconfirm = true;
+  boilingReached = true;
+  const unsigned long originalBegin = begintime;
+  run_boil_row_tick();
+  check(!beerBoilReconfirm && begintime == originalBegin && hopStepperCalls == 1 && !msgfl,
+        "повторное кипение не должно повторно выдать хмель или сбросить время");
 
   // Нижний переход - variable currentType='B', Time истекло -> уходим на 'C'.
   run_bottom_transition('B');

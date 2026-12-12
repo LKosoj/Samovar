@@ -7,6 +7,16 @@
   ".toFixed(1).replace('.', ',')": ".toFixed(1)"
  },
  "segments": {
+  "Режим изменился. Откройте актуальную страницу": "Mode changed. Open the current page",
+  "Режим изменился: действие заблокировано": "Mode changed. Action blocked",
+  "Автоматическая пауза": "Automatic pause",
+  "Пивоварение": "Brewing",
+  "БК": "Reflux column",
+  "Сувид": "Sous vide",
+  "Ожидание ответа": "Waiting for response",
+  "Нагрев выключен": "Heating off",
+  "Команда принята": "Command accepted",
+  "Нет ответа на команду": "No response to command",
   "Простой": "Idle",
   "Выполнение строки": "Running line",
   "Стабилизация": "Stabilizing",

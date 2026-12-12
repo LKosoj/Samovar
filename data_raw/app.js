@@ -30,6 +30,7 @@
     OK: { ok: true, level: 2, text: '' },
     BUSY: { ok: false, level: 1, text: 'Устройство занято. Команда не принята.' },
     IGNORED: { ok: false, level: 1, text: 'Команда проигнорирована.' },
+    MODE_MISMATCH: { ok: false, level: 1, text: 'Режим изменился. Откройте актуальную страницу.' },
     POWER_OFF: { ok: false, level: 1, text: 'Нагрев выключен. Команда не принята.' },
     PWM_TOO_LOW: { ok: false, level: 1, text: 'ШИМ насоса ниже минимума при работающем нагреве. Команда не принята.' },
     NOT_RUNNING: { ok: false, level: 1, text: 'Программа БК не выполняется. Команда не принята.' },
@@ -130,6 +131,11 @@
   let bootstrapStarted = false;
   let bootstrapBlocked = false;
   let bootstrapLoaded = false;
+  let pageMode = null;
+  let modeChanged = false;
+  let commandRevision = 0;
+  let lastPowerOn = false;
+  const pendingCommands = new Set();
   let deviceScheduleInput = null;
   let deviceScheduleOnSave = null;
   let deviceScheduleMixerStepperAvailable = false;
@@ -923,6 +929,7 @@
   }
 
   function assertOnline() {
+    if (modeChanged) throw new Error('Режим изменился: действие заблокировано.');
     if (bootstrapPending || bootstrapBlocked) throw new Error('Начальные данные ещё не загружены: действие заблокировано.');
     if (isOffline || (telemetryPageStarted && !lastValidTelemetryAt)) throw new Error('Нет связи: действие заблокировано.');
   }
@@ -1263,6 +1270,23 @@
   // вызывают сами, отдельно от этой функции: smoke_i2c_pump_ui_contract.py требует,
   // чтобы SamovarApp.renderI2cPumpStatus(myObj) и запись
   // document.getElementById('power').value были видны прямо в коде страницы.
+  // Биты invalidTemps в /ajax соответствуют порядку датчиков здесь.
+  const temperatureKeys = ['SteamTemp', 'PipeTemp', 'WaterTemp', 'TankTemp', 'ACPTemp'];
+
+  function temperatureText(data, key, digits) {
+    return data.invalidTemps & (1 << temperatureKeys.indexOf(key))
+      ? '— ⚠' : Number(data[key]).toFixed(digits);
+  }
+
+  function renderTemperatures(data, digits) {
+    temperatureKeys.forEach(function (key) {
+      const field = byId(key);
+      if (field) field.textContent = temperatureText(data, key, digits);
+    });
+    const delta = byId('DeltaTemp');
+    if (delta) delta.textContent = data.invalidTemps & 3 ? '— ⚠' : (data.SteamTemp - data.PipeTemp).toFixed(digits);
+  }
+
   function renderTelemetryCommon(myObj, options) {
     var opts = options || {};
     byId('version').textContent = myObj.version;
@@ -1408,7 +1432,8 @@
     if (ui.e !== undefined) lines.push('Завершение: ' + formatUiCondition(ui));
     if (ui.g && ui.g.length) lines.push('Процесс: ' + ui.g.map(formatUiCondition).join('; '));
     if (Array.isArray(ui.w) && ui.w.length) {
-      lines.push('Ожидание: ' + ui.w.map(function (wait) {
+      const autoPause = ui.w.some(function (wait) { return wait.q >= 3 && wait.q <= 5; });
+      lines.push((autoPause ? 'Автоматическая пауза: ' : 'Ожидание: ') + ui.w.map(function (wait) {
         return uiWaitReasonName(wait.q) + '; ' + UI_CONTINUATION_NAMES[wait.co];
       }).join('; '));
     }
@@ -1634,7 +1659,33 @@
       try {
         events = validateRuntimeEvents(data);
         const heaterTelemetry = validateHeaterTelemetry(data);
+        if (pageMode !== null && data.ui && Number.isInteger(data.ui.m)) {
+          const expectedScheme = ['rect', 'dist', 'beer', 'bk', 'nbk', 'rect', 'rect', 'cheese'][data.ui.m];
+          const scheme = document.body.dataset.scheme;
+          if (data.ui.m !== pageMode || (scheme && scheme !== expectedScheme)) {
+            modeChanged = true;
+            document.body.inert = true;
+            // По /index.htm контроллер отдаёт страницу текущего режима.
+            window.location.replace('/index.htm');
+            return false;
+          }
+        }
+        lastPowerOn = Number(data.PowerOn) === 1;
+        if (lastPowerOn) {
+          document.querySelectorAll('[data-idle-disabled="1"]').forEach(function (element) {
+            element.disabled = false;
+            delete element.dataset.idleDisabled;
+          });
+        }
         renderFn(data);
+        ['start', 'nextprg', 'pause', 'reset'].forEach(function (id) {
+          const element = byId(id);
+          if (!element) return;
+          if (!lastPowerOn && !element.disabled) {
+            element.disabled = true;
+            element.dataset.idleDisabled = '1';
+          }
+        });
         // Первые события после обрыва должны попасть в ленту ещё до разблокировки.
         const deliverEvent = activeSinks.message === addMessage ? pushMessage : activeSinks.message;
         notifyTelemetryListeners(data);
@@ -1795,6 +1846,9 @@
         }
         try {
           applyBootstrap(data);
+          pageMode = data.mode;
+          const modeLabel = byId('currentMode');
+          if (modeLabel) modeLabel.textContent = ['Ректификация', 'Дистилляция', 'Пивоварение', 'БК', 'НБК', 'Сувид', 'Lua', 'Сыроварение'][pageMode];
           const scheme = byId('sec-scheme');
           if (scheme) {
             const schemeColumn = scheme.closest('.col-center');
@@ -1815,7 +1869,7 @@
       return false;
     } finally {
       bootstrapPending = false;
-      document.body.inert = false;
+      document.body.inert = modeChanged;
       if (!bootstrapLoaded) {
         document.querySelectorAll('form button, form input, form select, form textarea').forEach(function (element) {
           if (element.classList.contains('request-error-close')) return;
@@ -1918,10 +1972,27 @@
 
   async function sendCommandRequest(command, options) {
     const ctrl = new AbortController();
+    const action = command.split('=')[0].toLowerCase();
+    const status = byId('commandStatus');
+    if (pendingCommands.has(command)) return false;
+    const revision = ++commandRevision;
+    const errorRevision = currentRequestErrorRevision();
+    function showStatus(text) {
+      if (status && revision === commandRevision) status.textContent = text;
+    }
     const timer = setTimeout(function () { ctrl.abort(); }, 8000);
+    pendingCommands.add(command);
+    showStatus('Ожидание ответа');
     try {
       assertOnline();
-      const commandBody = command.indexOf('=') === -1 ? command + '=1' : command;
+      if (action === 'start' && !lastPowerOn) {
+        showStatus('Нагрев выключен');
+        return false;
+      }
+      let commandBody = command.indexOf('=') === -1 ? command + '=1' : command;
+      if (pageMode !== null && !/^(?:power|distiller|startbk|startnbk)=0$/i.test(commandBody)) {
+        commandBody += '&mode=' + String(pageMode);
+      }
       const resp = await fetch('/command', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -1953,30 +2024,41 @@
         addMessage(text, level);
       }
       if (knownToken && !result.ok) {
+        showStatus(result.text);
+        if (token === 'MODE_MISMATCH') {
+          modeChanged = true;
+          document.body.inert = true;
+          window.location.replace('/index.htm');
+        }
         showRequestError(result.text);
         report(result.text, result.level);
         return false;
       }
       if (!resp.ok) {
+        showStatus('Команда не принята');
         const errorText = 'Ошибка команды HTTP ' + resp.status + ': ' + (detail || resp.statusText);
         showRequestError(errorText);
         report(errorText, 0);
         return false;
       }
       if (knownToken && result.ok) {
-        clearRequestError();
+        showStatus('Команда принята');
+        clearRequestErrorIfUnchanged(errorRevision);
         if (options && options.successMessage) report(options.successMessage, 2);
         return true;
       }
+      showStatus('Неизвестный ответ команды');
       addMessage(result.text, result.level);
       return false;
     } catch (err) {
+      showStatus('Нет ответа на команду');
       const errorText = 'Ошибка сети при отправке команды: ' + err;
       showRequestError(errorText);
       addMessage(errorText, 0);
       return false;
     } finally {
       clearTimeout(timer);
+      pendingCommands.delete(command);
     }
   }
 
@@ -2513,7 +2595,10 @@
   function deriveView(data) {
     const kind = schemeKind();
     const v = Object.assign({}, data);
-    const steam = num(data.SteamTemp), pipe = num(data.PipeTemp);
+    temperatureKeys.forEach(function (key, index) {
+      if (data.invalidTemps & (1 << index)) v[key] = '— ⚠';
+    });
+    const steam = num(v.SteamTemp), pipe = num(v.PipeTemp);
     v._delta = steam !== null && pipe !== null ? steam - pipe : null;
     const bodySteam = num(data.BodyTemp_Steam), bodyPipe = num(data.BodyTemp_Pipe);
     v._steamSet = bodySteam > 0 ? bodySteam : null;
@@ -3001,6 +3086,8 @@
     renderI2cPumpStatus: renderI2cPumpStatus,
     renderUiDetails: renderUiDetails,
     uiWaitReasonName: uiWaitReasonName,
+    renderTemperatures: renderTemperatures,
+    temperatureText: temperatureText,
     renderTelemetryCommon: renderTelemetryCommon,
     removeLastMessage: removeLastMessage,
     removeMessage: removeMessage,

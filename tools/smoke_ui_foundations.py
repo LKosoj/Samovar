@@ -196,7 +196,7 @@ def check_app_js(errors):
         errors.append(f"data_raw/app.js sendCommand() missing synchronous guard token: {token}")
   if send_command_body:
     for token in [
-      "const commandBody = command.indexOf('=') === -1 ? command + '=1' : command;",
+      "let commandBody = command.indexOf('=') === -1 ? command + '=1' : command;",
       "await fetch('/command',",
       "method: 'POST'",
       "'Content-Type': 'application/x-www-form-urlencoded'",

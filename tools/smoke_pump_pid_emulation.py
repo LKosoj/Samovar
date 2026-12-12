@@ -30,7 +30,7 @@ struct Sensor { float avgTemp = 20; } WaterSensor, ACPSensor;
 bool PowerOn = true, valve_status = true, is_self_test = false;
 bool pump_started = false, mode_switch_barrier_active = false;
 int8_t wp_count = 0;
-float water_pump_speed = 0;
+float water_pump_speed = 0, pump_requested_duty = 0;
 GyverPID pump_regulator(6.5, 0.3, 30, 1023);
 struct Pwm {
   uint32_t last = 0;
@@ -81,9 +81,15 @@ float TargetStepps = 0;
 void stepper_safe_set_max_speed(float) {}
 void stepper_safe_set_current(float) {}
 void stepper_safe_set_target(float) {}
+@DEVICES@
+bool self_test_uses(uint8_t device) { @USES@ }
+bool selfTestPublished = false;
+void publish_self_test_state(bool active) { selfTestPublished = active; }
+float ActualVolumePerHour = 0;
+void stepper_safe_stop_reset() { serviceRunning = false; TargetStepps = 0; }
 inline void finish_self_test_now(bool completed) { @FINISH@ }
 inline bool abort_self_test_if_owner_lost() { @ABORT@ }
-inline void start_self_test() { @START@ }
+inline void start_self_test(uint8_t device) { @START@ }
 inline void tick_self_test() { @TICK@ }
 inline void stop_self_test() { @STOP@ }
 
@@ -186,9 +192,9 @@ void self_test(uint32_t startTime, bool manualStop, bool loseOwner) {
   reset(48, 20);
   PowerOn = false;
   nowMs = startTime;
-  start_self_test();
+  start_self_test(SELF_TEST_ALL);
   tick_self_test();
-  check(is_self_test && serviceRunning && valve_status, "self-test must start its actuators");
+  check(is_self_test && selfTestPublished && serviceRunning && valve_status, "self-test must start its actuators");
   check(water_pump_speed == PWM_START_VALUE * 10, "self-test must start at configured start PWM");
   for (int i = 1; i <= 260; i++) {
     nowMs += 100;
@@ -221,6 +227,8 @@ int main() {
 '''
 
 bodies = {
+    "@DEVICES@": selftest[selftest.index("enum SelfTestDevice"):selftest.index("struct SelfTestSnapshot")],
+    "@USES@": extract_function_body(selftest, "inline bool self_test_uses(uint8_t device)"),
     "@PWM@": extract_function_body(pwm, "ActuatorCommandResult set_pump_pwm(float duty)"),
     "@FACTOR@": extract_function_body(pwm, "inline float pump_pid_soften_factor(float pwm)"),
     "@PID@": extract_function_body(pwm, "void set_pump_speed_pid(float temp, bool soften)"),
@@ -230,7 +238,7 @@ bodies = {
 for token, signature in (
     ("@FINISH@", "inline void finish_self_test_now(bool completed)"),
     ("@ABORT@", "inline bool abort_self_test_if_owner_lost()"),
-    ("@START@", "inline void start_self_test(void)"),
+    ("@START@", "inline void start_self_test(uint8_t device)"),
     ("@TICK@", "inline void tick_self_test(void)"),
     ("@STOP@", "inline void stop_self_test(void)"),
 ):

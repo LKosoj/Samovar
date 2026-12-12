@@ -66,6 +66,7 @@ def run_beer_hold_edges(block: str, expected_success: bool) -> bool:
 #include "@ROOT@/i18n.h"
 enum { WARNING_MSG = 1, NOTIFY_MSG = 2, RUNTIME_PAIR_RESUMED = 0, UI_WAIT_BEER_HOLD_CLOCK_FREEZE = 15 };
 #define HOLD_CLOCK_STOP_DEFICIT 3.0f
+#define MIN_BOILING_TEMP 98.0f
 typedef char ProgramType;
 struct DSSensor { float avgTemp; bool valid; } sensor;
 static float hold_full_band(const DSSensor&) { return 0.5f; }
@@ -75,11 +76,21 @@ static const char* controlSensorName = "tank";
 static unsigned ProgramNum = 0, begintime = 1;
 static float temp = 0, tempDelta = 0; static unsigned long nowMs = 100;
 static bool beerHoldClockFrozen = false, processCalled = false;
+static bool beerManualPause = false, beerBoilReconfirm = false;
+static unsigned long beerStageIdleSinceMs = 0;
+static float beerStageIdleShare = 0;
+static char fixtureType = 'P';
+static int detectorResets = 0;
+static void resetBoilingDetector() { ++detectorResets; }
 static int begins = 0, ends = 0, metadataUpdates = 0;
 static bool sensor_valid(const DSSensor& value) { return value.valid; }
-static char current_program_type() { return 'P'; }
+static char current_program_type() { return fixtureType; }
 static bool process_sensor_failed(const char*, const char*) { processCalled = true; return false; }
-static void beer_update_stage_idle(char, float, float, unsigned long) { ++metadataUpdates; }
+static void beer_update_stage_idle(char type, float, float, unsigned long now) {
+  ++metadataUpdates;
+  beerStageIdleShare = type == 'B' && (beerManualPause || beerBoilReconfirm) ? 1.0f : 0.0f;
+  beerStageIdleSinceMs = beerStageIdleShare > 0 ? now : 0;
+}
 static void runtime_pair_begin(int, const char*, int) { ++begins; }
 static void runtime_pair_end(int, int, const char*, int) { ++ends; }
 static void tick() {
@@ -94,7 +105,18 @@ int main() {
   sensor = {75, true}; tick();
   if (!check(ends == 1 && !beerHoldClockFrozen && metadataUpdates == 2, "valid warm P must END q15 as RESUMED")) return 3;
   sensor = {68, true}; tick();
-  return check(begins == 1 && !beerHoldClockFrozen, "P 2 C below target only slows the hold clock, q15 must not BEGIN") ? 0 : 4;
+  if (!check(begins == 1 && !beerHoldClockFrozen, "P 2 C below target only slows the hold clock, q15 must not BEGIN")) return 4;
+  fixtureType = 'B'; beerManualPause = true; sensor = {97, true}; tick();
+  if (!check(beerBoilReconfirm && detectorResets == 1, "cold paused boil must require reconfirmation")) return 5;
+  tick(); if (!check(detectorResets == 1, "cold pause must not repeatedly reset detector")) return 6;
+  beerBoilReconfirm = false; sensor = {99, true}; tick();
+  if (!check(!beerBoilReconfirm && detectorResets == 1, "warm pause must preserve confirmed boiling")) return 7;
+  beerManualPause = false; sensor = {97, true}; tick();
+  if (!check(beerBoilReconfirm && detectorResets == 2, "cold on first resumed tick must require reconfirmation")) return 8;
+  beerBoilReconfirm = false; beerStageIdleSinceMs = 0; beerStageIdleShare = 0; tick();
+  if (!check(!beerBoilReconfirm && detectorResets == 2, "cold without preceding pause must not request reconfirmation")) return 9;
+  fixtureType = 'P'; sensor = {90, true}; tick();
+  return check(!beerBoilReconfirm, "other rows must not request boil reconfirmation") ? 0 : 10;
 }
 '''.replace("@ROOT@", ROOT.as_posix()).replace("@BODY@", block)
     with tempfile.TemporaryDirectory(prefix="samovar-beer-hold-pair-") as temp:
@@ -250,6 +272,16 @@ def main() -> int:
         'process_sensor_failed(TR(BEER_MODE_NAME, "Пиво"), controlSensorName);', 1)
     if beer_hold_mutant == beer_hold_block or not run_beer_hold_edges(beer_hold_mutant, False):
         errors.append("Beer q15: invalid-sensor early-return mutation survived the stateful harness")
+
+    boil_mutant = beer_hold_block.replace("beerBoilReconfirm = true;", "beerBoilReconfirm = false;", 1)
+    if boil_mutant == beer_hold_block or not run_beer_hold_edges(boil_mutant, False):
+        errors.append("Beer boil: reconfirmation mutation survived the stateful harness")
+
+    resumed_mutant = beer_hold_block.replace(
+        "(beerManualPause || (beerStageIdleSinceMs > 0 && beerStageIdleShare == 1.0f))",
+        "beerManualPause", 1)
+    if resumed_mutant == beer_hold_block or not run_beer_hold_edges(resumed_mutant, False):
+        errors.append("Beer boil: first resumed cold tick mutation survived")
 
     if errors:
         print("FAIL: P02 kettle runtime-pair contract", file=sys.stderr)

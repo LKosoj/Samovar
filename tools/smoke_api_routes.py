@@ -157,7 +157,7 @@ if command_param_body:
 
 if command_body:
     allowed_responses = {
-        "OK", "BUSY", "IGNORED", "POWER_OFF", "BAD_REQUEST", "PWM_TOO_LOW",
+        "OK", "BUSY", "IGNORED", "POWER_OFF", "BAD_REQUEST", "PWM_TOO_LOW", "MODE_MISMATCH",
         # [9b] Ответы действия waterauto (BK.h/WebServer.ino).
         "NOT_RUNNING", "NO_SETPOINT", "NO_PUMP",
     }

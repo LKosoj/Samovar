@@ -146,6 +146,7 @@ static unsigned long alarm_c_min = 0;
 static unsigned long alarm_c_low_min = 0;
 static unsigned long beerStageIdleAccumMs = 0;
 static unsigned long beerStageIdleSinceMs = 0;
+static bool beerBoilReconfirm = false;
 static unsigned long beerBoilActiveAccumMs = 0;  // [П13] см. beer.h - таймаут разгона до кипения
 static unsigned long beerMixerPauseSinceMs = 0;  // [Дефект 2 code review] см. beer.h
 static bool beerHoldClockFrozen = false;

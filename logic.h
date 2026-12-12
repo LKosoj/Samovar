@@ -523,7 +523,20 @@ void enter_manual_pause() {
 // ручной паузы пива (симметрично её установке в enter_manual_pause()). Используется также
 // из Blynk V13 и Menu.ino menu_pause(), чтобы три точки входа не расходились логикой.
 void resume_from_pause() {
+  ProgramWaitType previousWait = PROGRAM_WAIT_NONE;
+  const bool hadAutoWait = program_Wait;
+  if (hadAutoWait && !copy_program_wait_type(previousWait)) {
+    SendMsg(TR(LOGIC_AUTOPAUSE_RESET_FAIL, "Не удалось сбросить тип автоматической паузы."), WARNING_MSG);
+    return;
+  }
   pause_withdrawal(false);
+  if (hadAutoWait && !PauseOn) {
+    if (previousWait == PROGRAM_WAIT_STEAM || previousWait == PROGRAM_WAIT_PIPE || previousWait == PROGRAM_WAIT_DETECTOR) {
+      runtime_pair_end(previousWait == PROGRAM_WAIT_STEAM ? UI_WAIT_RECT_STEAM :
+                       previousWait == PROGRAM_WAIT_PIPE ? UI_WAIT_RECT_PIPE : UI_WAIT_RECT_DETECTOR,
+                       RUNTIME_PAIR_RESUMED, TR(LOGIC_TAKEOFF_RESUMED, "Отбор возобновлён"), NOTIFY_MSG);
+    }
+  }
   t_min = 0;
   program_Wait = false;
   if (!set_program_wait_type(PROGRAM_WAIT_NONE, pdMS_TO_TICKS(500))) {

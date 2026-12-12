@@ -92,6 +92,9 @@ static unsigned long fakeMillis = 1000;
 unsigned long millis() { return fakeMillis; }
 static bool beerCoolingPumpActive = false;
 static bool pump_started = false;
+static int wp_count = 0;
+static float pump_requested_duty = 0;
+static float water_pump_speed = 0;
 static bool heaterSafetyLatched = false;
 static int emergencyCalls = 0;
 bool heater_safety_latched() { return heaterSafetyLatched; }
@@ -188,6 +191,7 @@ static unsigned long begintime = 0;
 // доходит, но символ обязан существовать для компиляции реального тела.
 static bool beerFinishPending = false;
 static bool beerHoldClockFrozen = false;
+static bool beerBoilReconfirm = false;
 static bool beerPairErrorPending = false;
 // beer_reset_stage_state() (реальное тело) освобождает aTune в куче и гасит
 // tuning - заглушки нужны только для компиляции, сама автонастройка ПИД вне
@@ -1312,6 +1316,70 @@ def main() -> int:
         no_local_harness = build_no_local_harness(beer_source)
     except ValueError as error:
         print(f"FAIL: {error}", file=sys.stderr)
+        return 1
+
+    pump_source = (ROOT / "pumppwm.h").read_text(encoding="utf-8")
+    pump_body = extract_function_body(pump_source, "ActuatorCommandResult set_pump_pwm(float duty)")
+    bk_source = (ROOT / "BK.h").read_text(encoding="utf-8")
+    water_temp_body = extract_function_body(bk_source, "void set_water_temp(float duty)")
+    real_pump = r'''
+#define PWM_START_VALUE 40
+#define constrain(x, lo, hi) ((x) < (lo) ? (lo) : ((x) > (hi) ? (hi) : (x)))
+static bool mode_switch_barrier_active = false;
+static bool useRealPump = false;
+struct FakePump { void write(float) {} } pump_pwm;
+static ActuatorCommandResult real_pump(float duty) { @BODY@ }
+'''.replace("@BODY@", pump_body)
+    pump_harness = harness.replace("ActuatorCommandResult set_pump_pwm(float duty) {", real_pump + "\nActuatorCommandResult set_pump_pwm(float duty) {\n  if (useRealPump) return real_pump(duty);", 1)
+    case = r'''
+  reset_fixture(); useRealPump = true;
+  program[0].capacity_num = 3; program[0].Speed = 0; program[0].Param = 0;
+  check_mixer_state();
+  int initialRelayCalls = digitalWriteCalls;
+  for (int i = 0; i < 12; ++i) { fakeMillis += 1000; check_mixer_state(); }
+  check(water_pump_speed == 1023, "continuous circulation must reach 1023");
+  check(digitalWriteCalls == initialRelayCalls, "pump ramp must not restart mixer relay");
+  begintime = 1; beerManualPause = true; fakeMillis += 1000; run_wait_tick();
+  check(!pump_started && !beerScheduledDeviceRunning, "W pause must stop mixer and pump");
+  beerManualPause = false; fakeMillis += 1000; run_wait_tick();
+  check(pump_started && beerScheduledDeviceRunning, "W resume must restart mixer and pump");
+  set_mixer_state(false, false);
+  check(!pump_started && water_pump_speed == 0, "stop must stop pump");
+  alarm_c_min = alarm_c_low_min = 0; currentstepcnt = 0;
+  check_mixer_state(); set_water_temp(650);
+  for (int i = 0; i < 12; ++i) { fakeMillis += 1000; check_mixer_state(); }
+  check(water_pump_speed == 650, "ramp must retain manual target");
+  useRealPump = false;
+'''
+    water_temp_fn = "static bool bk_water_auto = false;\nstatic float bk_pwm = 0;\nvoid set_water_temp(float duty) {" + water_temp_body + "}\n"
+    gate_start = stage_body.find("if (beerManualPause && (currentType == 'M'")
+    _, gate_end = extract_braced_block_after(stage_body, "if (beerManualPause && (currentType == 'M'")
+    wait_body, _ = extract_braced_block_after(stage_body, "if (currentType == 'W') {")
+    wait_fn = r'''
+enum { UI_WAIT_BEER_OPERATOR_WAIT = 1 };
+static void runtime_pair_begin(int, const char*, int) {}
+static void beer_abort_config_error(const char*) {}
+inline bool beer_pause_fermentation_outputs() { return beer_safe_lua_outputs() == ACTUATOR_COMMAND_APPLIED; }
+static void run_wait_tick() {
+  const char currentType = 'W'; const unsigned long nowMs = millis();
+  @GATE@
+  @WAIT@
+}
+'''.replace("@GATE@", stage_body[gate_start:gate_end]).replace("@WAIT@", wait_body)
+    pump_harness = pump_harness.replace("int main() {", water_temp_fn + wait_fn + "int main() {\n" + case, 1)
+    returncode, _ = compile_and_run(pump_harness, "continuous pump ramp")
+    if returncode != 0:
+        return 1
+    mutant = pump_harness.replace("pump_started && wp_count <= 10 && pump_requested_duty > 0 &&", "false && pump_started && wp_count <= 10 && pump_requested_duty > 0 &&", 1)
+    returncode, output = compile_and_run(mutant, "pump ramp mutation", show_output=False)
+    if returncode == 0 or "continuous circulation must reach 1023" not in output:
+        print("FAIL: pump ramp mutation not rejected by behaviour", file=sys.stderr)
+        return 1
+
+    mutant = pump_harness.replace("pump_requested_duty = bk_pwm;", "", 1)
+    returncode, output = compile_and_run(mutant, "manual pump target mutation", show_output=False)
+    if returncode == 0 or "ramp must retain manual target" not in output:
+        print("FAIL: manual pump target mutation not rejected by behaviour", file=sys.stderr)
         return 1
 
     returncode, _ = compile_and_run(harness, "beer.h")

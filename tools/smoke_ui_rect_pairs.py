@@ -31,9 +31,10 @@ class String {
   size_t length() const { return v.length(); }
  private: std::string v;
 };
-enum { SAMOVAR_RECTIFICATION_MODE = 0, SAMOVAR_BEER_MODE = 2, SAMOVAR_NBK_MODE = 4, SAMOVAR_STARTVAL_BEER_START = 10, PROGRAM_WAIT_NONE = 0 };
+enum { SAMOVAR_RECTIFICATION_MODE = 0, SAMOVAR_BEER_MODE = 2, SAMOVAR_NBK_MODE = 4, SAMOVAR_STARTVAL_BEER_START = 10 };
+enum ProgramWaitType { PROGRAM_WAIT_NONE, PROGRAM_WAIT_STEAM, PROGRAM_WAIT_PIPE, PROGRAM_WAIT_DETECTOR };
 enum { NOTIFY_MSG = 2, ALARM_MSG = 0, WARNING_MSG = 1 };
-enum { UI_WAIT_MANUAL_RECT = 1, UI_WAIT_MANUAL_BEER = 2, UI_WAIT_RECT_DETECTOR = 5 };
+enum { UI_WAIT_MANUAL_RECT = 1, UI_WAIT_MANUAL_BEER = 2, UI_WAIT_RECT_DETECTOR = 5, UI_WAIT_RECT_STEAM = 3, UI_WAIT_RECT_PIPE = 4 };
 enum { RUNTIME_PAIR_RESUMED = 0, RUNTIME_PAIR_ROW_CHANGE = 1, RUNTIME_PAIR_USER_STOP = 2, RUNTIME_PAIR_PROCESS_END = 3, RUNTIME_PAIR_ERROR = 4 };
 static int Samovar_Mode, startval;
 static bool PauseOn, PowerOn, alarm_event, program_Wait, program_Pause, beerManualPause;
@@ -42,10 +43,10 @@ static unsigned long t_min;
 static unsigned TargetStepps, CurrrentStepps;
 static unsigned short CurrrentStepperSpeed = 12;
 static int pairBegin, pairEnd, pauseCalls, startCalls, stopCalls, closeModeCalls;
-static int lastEnd = -1, lastClose = -1;
+static int lastEnd = -1, lastClose = -1, lastReason = -1;
 static bool stepperRunning, i2cResumeAccepted = true;
 static const char* pause_text_ptr;
-static int programWaitType;
+static ProgramWaitType programWaitType;
 static unsigned long millis() { return 100; }
 static int pdMS_TO_TICKS(int x) { return x; }
 static int stepper_safe_get_state() { return stepperRunning; }
@@ -63,9 +64,10 @@ static bool rect_pause_second_i2c_pump() { rectSecondPumpPaused = rectSecondPump
 static bool rect_resume_second_i2c_pump() { return i2cResumeAccepted; }
 static void rect_fail_second_i2c_pump(const char*) {}
 static void runtime_pair_begin(int, const char*, int) { pairBegin++; }
-static void runtime_pair_end(int, int outcome, const char*, int) { pairEnd++; lastEnd = outcome; }
+static void runtime_pair_end(int reason, int outcome, const char*, int) { pairEnd++; lastEnd = outcome; lastReason = reason; }
 static void runtime_pair_close_mode(int, int outcome, const char*, int) { closeModeCalls++; lastClose = outcome; }
-static bool set_program_wait_type(int value, int) { programWaitType = value; return true; }
+static bool set_program_wait_type(ProgramWaitType value, int) { programWaitType = value; return true; }
+static bool copy_program_wait_type(ProgramWaitType& value) { value = programWaitType; return true; }
 static void detector_on_manual_resume() {}
 static char current_program_type() { return 'B'; }
 static void SendMsg(const char*, int) {}
@@ -82,7 +84,7 @@ static void reset() {
   alarm_event = program_Wait = program_Pause = beerManualPause = rectManualPauseActive = false;
   rectSecondPumpRunning = rectSecondPumpPaused = false; stepperRunning = true; i2cResumeAccepted = true;
   pairBegin = pairEnd = pauseCalls = startCalls = stopCalls = closeModeCalls = 0; lastEnd = lastClose = -1;
-  TargetStepps = 100; CurrrentStepps = 4; t_min = 99; programWaitType = 77;
+  TargetStepps = 100; CurrrentStepps = 4; t_min = 99; programWaitType = PROGRAM_WAIT_NONE;
 }
 static bool check(bool ok, const char* msg) { if (!ok) std::fprintf(stderr, "FAIL: %s\n", msg); return ok; }
 static bool test_manual_modes() {
@@ -104,8 +106,23 @@ static bool test_menu_beer_manual_pause() {
   return check(!beerManualPause && !std::strcmp(pause_text_ptr, "Pause") && lastEnd == RUNTIME_PAIR_RESUMED,
                "Menu должен завершить Beer q2 только после снятия флага");
 }
+static bool test_auto_reasons() {
+  const ProgramWaitType types[] = {PROGRAM_WAIT_STEAM, PROGRAM_WAIT_PIPE, PROGRAM_WAIT_DETECTOR};
+  const int reasons[] = {UI_WAIT_RECT_STEAM, UI_WAIT_RECT_PIPE, UI_WAIT_RECT_DETECTOR};
+  for (int i = 0; i < 3; ++i) {
+    reset();
+    for (int repeat = 0; repeat < 2; ++repeat) {
+      PauseOn = true; program_Wait = true; programWaitType = types[i];
+      const int before = pairEnd;
+      resume_from_pause();
+      if (!check(pairEnd == before + 2 && lastReason == reasons[i] && !program_Wait,
+                 "ручное продолжение должно закрыть событие своей причины")) return false;
+    }
+  }
+  return true;
+}
 int main() {
-  if (!test_manual_modes() || !test_rejected_i2c_resume() || !test_menu_beer_manual_pause()) return 1;
+  if (!test_auto_reasons() || !test_manual_modes() || !test_rejected_i2c_resume() || !test_menu_beer_manual_pause()) return 1;
   std::puts("RECT/common hook checks passed"); return 0;
 }
 '''
@@ -144,6 +161,11 @@ def main() -> int:
         print("FAIL: RECT/common harness:\n" + output, file=sys.stderr)
         return 1
     print(output, end="")
+    mutant_reason = source.replace("previousWait == PROGRAM_WAIT_STEAM ? UI_WAIT_RECT_STEAM", "previousWait == PROGRAM_WAIT_STEAM ? UI_WAIT_RECT_DETECTOR", 1)
+    code, output = compile_run(mutant_reason, quiet=True)
+    if code == 0 or "ручное продолжение должно закрыть событие своей причины" not in output:
+        print("FAIL: неправильная причина паузы не обнаружена:\n" + output, file=sys.stderr)
+        return 1
     # Meaningful mutation: successful I2C gate is removed; rejected resume must now
     # violate the behavioural assertion rather than merely fail to compile.
     mutant = source.replace("if (!rect_resume_second_i2c_pump()) {", "if (false) {", 1)
@@ -200,12 +222,26 @@ static int Samovar_Mode=0, order=0, powerOffOrder=0, closeOrder=0; static bool a
 static bool pending_emergency_stop_flag=true, pending_emergency_stop_reason_flag=true; static char pending_emergency_stop_reason[32]="alarm";
 const int EMERGENCY_STOP_REASON_LEN=32; static int emergencyStopMux;
 static void portENTER_CRITICAL(int*) {} static void portEXIT_CRITICAL(int*) {}
-static void SendMsg(String,int) {} static void nbk_emergency_finish() {} static void set_power(bool on){if(!on)powerOffOrder=++order;}
+static void SendMsg(String,int) {} static void nbk_emergency_finish(); static void set_power(bool on){if(!on)powerOffOrder=++order;}
 static bool valve_status=true;
 static int water_pump_speed=1023;
 static bool flowValvePin=false;
 static void set_pump_pwm(float duty){water_pump_speed=duty;}
-static void open_valve(bool open,bool){valve_status=open;} static void stopService(){} static void attempt_i2c_pump_emergency_stop(){}
+static void open_valve(bool open,bool){valve_status=open;} static void stopService(){}
+#define F(x) x
+static int stopLogs=0, mixerStops=0, relayStops=0;
+static int i2cStepperPumpRelayAddress=0, i2cStepperLostPumpAddress=0;
+static bool mixerPresent=false, relayPresent=false, devicesRespond=true, useOtherRelay=false;
+void WriteConsoleLog(const char*) { stopLogs++; }
+struct I2CStepperDevice { int address; } mixerDevice{3}, pumpDevice{7}, otherMixer{1}, otherPump{5};
+static int stoppedMixerAddress=0, stoppedPumpAddress=0;
+I2CStepperDevice* i2c_stepper_selected_mixer() { if (!mixerPresent) return nullptr; return useOtherRelay ? &otherMixer : &mixerDevice; }
+I2CStepperDevice* i2c_stepper_selected_pump() { if (!relayPresent) return nullptr; return useOtherRelay ? &otherPump : &pumpDevice; }
+I2CStepperDevice* i2c_stepper_device(int address) { return address == 7 ? &pumpDevice : &otherPump; }
+void nbk_emergency_finish() { useOtherRelay=true; }
+void attempt_i2c_pump_emergency_stop(I2CStepperDevice* device, I2CStepperDevice*) { if (device) stoppedPumpAddress=device->address; }
+void attempt_i2c_pump_relay_emergency_stop() { if (i2cStepperPumpRelayAddress) { relayStops++; if (!devicesRespond) stopLogs++; } }
+bool i2c_stepper_stop(I2CStepperDevice& device) { stoppedMixerAddress=device.address; mixerStops++; return devicesRespond; }
 const int WATER_PUMP_PIN=15;
 int digitalRead(int){return flowValvePin;}
 static void digitalWrite(int pin,bool level){
@@ -246,6 +282,14 @@ void mode_update_water_valve_by_setpoint(){ @VALVE_TICK@ }
 void tick(){ @TICK@ }
 int main(){perform_emergency_stop(); if(!(alarm_event&&powerOffOrder>0&&closeOrder>powerOffOrder)){std::fprintf(stderr,"FAIL: аварийный off должен предшествовать ERROR close\\n");return 1;}
 if(!coolingOff()){std::fprintf(stderr,"FAIL: авария должна закрыть клапан и остановить насос\n");return 1;}
+if(mixerStops || relayStops || stopLogs){std::fprintf(stderr,"FAIL: absent I2C devices must not be stopped\n");return 1;}
+mixerPresent=relayPresent=true; i2cStepperPumpRelayAddress=7; devicesRespond=false;
+Samovar_Mode=SAMOVAR_NBK_MODE;
+perform_emergency_stop();
+if(stoppedMixerAddress != 3 || stoppedPumpAddress != 7 || relayStops != 1 || stopLogs != 2){std::fprintf(stderr,"FAIL: NBK cleanup must retain original addresses and report failures\n");return 1;}
+devicesRespond=true; useOtherRelay=false; Samovar_Mode=0;
+perform_emergency_stop();
+if(stoppedMixerAddress != 3 || stoppedPumpAddress != 7 || relayStops != 2 || stopLogs != 2){std::fprintf(stderr,"FAIL: mixer and pump relay success\n");return 1;}
 for(int mode=0;mode<=7;++mode){
   Samovar_Mode=mode; startCooling();
   perform_emergency_stop();
@@ -270,6 +314,11 @@ return 0;}'''.replace("@BODY@", emergency).replace("@COOLING@", cooling).replace
     if code == 0 or expected not in output:
         print("FAIL: emergency-off mutation survived behavioural assert:\n" + output, file=sys.stderr); return 1
     print("emergency off-before-close mutation rejected")
+    relay_mutant = emergency_cpp.replace("I2CStepperDevice* mixer = i2c_stepper_selected_mixer();", "I2CStepperDevice* mixer = nullptr;", 1)
+    code, output = compile_run(relay_mutant, quiet=True)
+    if code == 0 or "NBK cleanup must retain original addresses" not in output:
+        print("FAIL: original mixer address mutation escaped behavioural assertion:\n" + output, file=sys.stderr); return 1
+    print("emergency mixer address mutation rejected")
     for old, new, expected in (
         ("if (alarm_event && (valve_status", "if (!alarm_event && (valve_status", "команда из прерванной проверки снова включила охлаждение"),
         ("open_valve(false, true);", "open_valve(true, true);", "авария должна закрыть клапан и остановить насос"),

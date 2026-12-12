@@ -209,9 +209,11 @@ if alarm_text:
         "perform_emergency_stop calls NBK cleanup before generic hardware stop",
         body,
         [
+            "I2CStepperDevice* mixer = i2c_stepper_selected_mixer();",
+            "I2CStepperDevice* pump = i2c_stepper_selected_pump();",
             "if (Samovar_Mode == SAMOVAR_NBK_MODE) nbk_emergency_finish();",
             "set_power(false);",
-            "attempt_i2c_pump_emergency_stop();",
+            "attempt_i2c_pump_emergency_stop(pump, lostPump);",
         ],
         errors,
     )
