@@ -41,3 +41,7 @@ __pycache__/
 .playwright-cli/
 /.attachments/
 /Samovar.ino.cpp
+.cli-proxy/
+.specstory/
+reference/
+ref/
