@@ -16,6 +16,7 @@ code = r'''
 #include <cstdint>
 #define DS_SENSOR_COUNT 2
 #define ALARM_MSG 1
+#define WARNING_MSG 2
 #define F(x) x
 #define TR(key, text) text
 struct Sensor { int ErrCount; bool configured; } sensors[2];
@@ -26,6 +27,8 @@ bool lua_heater_channel_raised() { return false; }
 bool sensor_configured(Sensor& s) { return s.configured; }
 int messages[2] = {};
 void SendMsg(int n, int) { messages[n]++; }
+void SendMsg(const char*, int) {}
+const uint8_t bme_err_count = 0;
 void report() { @REPORT@ }
 using ProgramType = char;
 Sensor SteamSensor, TankSensor;

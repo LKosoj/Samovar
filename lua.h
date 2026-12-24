@@ -43,6 +43,7 @@ String lua_coroutine_watchdog_error;
 static volatile uint32_t lua_next_execution_ticket = 0;
 static volatile uint32_t lua_active_execution_ticket = 0;
 static volatile uint32_t lua_cancelled_execution_ticket = 0;
+static volatile uint32_t lua_stopped_execution_ticket = 0;
 static volatile bool lua_emergency_stop_requested = false;
 
 inline bool lua_active_execution_cancelled() {
@@ -50,6 +51,13 @@ inline bool lua_active_execution_cancelled() {
   return activeTicket != 0 &&
          (lua_emergency_stop_requested ||
           lua_cancelled_execution_ticket == activeTicket);
+}
+
+// Прогон, заставший остановку Lua (сброс, смена режима), дорабатывает до конца, но
+// реле нагрева больше не трогает: снимать их после него уже некому.
+inline bool lua_active_execution_stopped() {
+  const uint32_t activeTicket = lua_active_execution_ticket;
+  return activeTicket != 0 && lua_stopped_execution_ticket == activeTicket;
 }
 
 static void lua_timeout_hook(lua_State* L, lua_Debug*) {
@@ -188,7 +196,10 @@ inline void lua_install_constants_locked() {
 // (SamSetup.rele1/rele4 - см. power_regulator.h heater_outputs_enable_locked).
 static bool luaHeaterChannel1Raised = false;
 static bool luaHeaterChannel4Raised = false;
-inline bool lua_heater_channel_raised() { return luaHeaterChannel1Raised || luaHeaterChannel4Raised; }
+// В сыре реле 4 - слив, а не разгонный ТЭН (cheese_set_drain): нагревом его не считаем.
+inline bool lua_heater_channel_raised() {
+  return luaHeaterChannel1Raised || (luaHeaterChannel4Raised && Samovar_Mode != SAMOVAR_CHEESE_MODE);
+}
 
 inline void lua_set_heater_channel_raised(int pin, bool raised) {
   if (pin == RELE_CHANNEL1) luaHeaterChannel1Raised = raised;
@@ -515,6 +526,7 @@ inline bool request_lua_periodic_start() {
 inline bool request_lua_mode_stop() {
   bool locked = runtime_state_lock(pdMS_TO_TICKS(50));
   if (!locked) return false;
+  lua_stopped_execution_ticket = lua_active_execution_ticket;
   SetScriptOff = true;
   loop_lua_fl = false;
   lua_start_requested = false;
@@ -1359,6 +1371,9 @@ static int lua_wrapper_digitalWrite(lua_State *lua_state) {
     // зафиксировано тестом. Полярность-зависимое управление реле — это отдельная новая
     // функция, а не смена смысла digitalWrite.
     const bool heaterPin = lua_pin_is_heater_channel(a);
+    // Примитив Arduino обрезает уровень до 8 бит: 256 ушло бы на пин как LOW, а учёт
+    // нагрева счёл бы его HIGH. Приводим к 0/1 до записи, чтобы пин и учёт совпадали.
+    if (heaterPin) b = b != 0;
     if (heaterPin) portENTER_CRITICAL(&emergencyStopMux);
     if (heaterPin && heater_safety_latched()) {
       // Защёлка аварийного отключения нагрева взведена. C++-тракт уже погасил эти
@@ -1367,6 +1382,8 @@ static int lua_wrapper_digitalWrite(lua_State *lua_state) {
       // запись игнорируется молча — luaL_error убил бы весь чанк (общий lua_pcall).
       // [П3] C++-тракт уже физически погасил канал - снимаем и наш учёт "поднят".
       lua_set_heater_channel_raised(a, false);
+    } else if (heaterPin && lua_active_execution_stopped()) {
+      // Запись пропускаем, но признак не трогаем: по нему heater_lua_outputs_off() снимет реле.
     } else if (a != WATER_PUMP_PIN) {
       digitalWrite(a, b);
       if (lua_pin_is_heater_channel(a)) lua_track_heater_channel_write(a, b);

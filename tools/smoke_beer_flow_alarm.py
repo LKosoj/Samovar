@@ -65,6 +65,17 @@ struct DSSensor {
 
 static DSSensor TankSensor = {20.0f, true};
 static bool PowerOn = false;
+static bool luaHeaterRaised = false;
+bool lua_heater_channel_raised() { return luaHeaterRaised; }
+// Датчики и общий перегрев при нагреве из Lua проверяет smoke_lua_alarm_supervision.py.
+enum SAMOVAR_MODE { SAMOVAR_BEER_MODE, SAMOVAR_CHEESE_MODE };
+static SAMOVAR_MODE Samovar_Mode = SAMOVAR_BEER_MODE;
+static DSSensor WaterSensor = {20.0f, true};
+static DSSensor ACPSensor = {20.0f, true};
+bool sensor_valid(const DSSensor& sensor) { return sensor.configured; }
+bool optional_sensor_failed(const DSSensor&) { return false; }
+bool process_sensor_failed(const char*, const char*) { return true; }
+void mode_request_overheat_emergency_if_needed() {}
 
 bool sensor_temp_at_least(const DSSensor& sensor, float temp) {
   if (!sensor.configured) return false;
@@ -118,6 +129,18 @@ int main() {
   emergencyCalls = 0;
   beer_check_wort_overheat_limit();
   check(emergencyCalls == 0, "ненастроенный датчик не должен поднимать тревогу");
+
+  // 5. Lua поднял реле нагрева мимо PowerOn - предел действует и тогда.
+  PowerOn = false;
+  luaHeaterRaised = true;
+  TankSensor.configured = true;
+  TankSensor.avgTemp = BOILING_TEMP + 4.0f;
+  emergencyCalls = 0;
+  beer_check_wort_overheat_limit();
+  check(emergencyCalls == 0, "нагрев из Lua ниже порога не должен поднимать тревогу");
+  TankSensor.avgTemp = BOILING_TEMP + 6.0f;
+  beer_check_wort_overheat_limit();
+  check(emergencyCalls == 1, "перегрев сусла при нагреве из Lua обязан снимать нагрев");
 
   if (failures != 0) return 1;
   std::cout << "beer wort overheat limit checks passed\n";

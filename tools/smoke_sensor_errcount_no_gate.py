@@ -81,9 +81,13 @@ inline bool sensor_configured(const DSSensor& sensor) {@CONFIGURED_BODY@}
 inline bool sensor_valid(const DSSensor& sensor) {@SENSOR_VALID_BODY@}
 struct Field { int errorMessage; } kSensorSetupFields[DS_SENSOR_COUNT] = {{0},{1},{2},{3},{4}};
 #define ALARM_MSG 1
+#define WARNING_MSG 2
+#define TR(key, text) text
+const uint8_t bme_err_count = 0;
 int messageCount[DS_SENSOR_COUNT] = {};
 bool lua_heater_channel_raised() { return false; }
 void SendMsg(int n, int) { messageCount[n]++; }
+void SendMsg(const char*, int) {}
 void tick_report_sensor_errors() {@REPORT_BODY@}
 
 static int failures = 0;

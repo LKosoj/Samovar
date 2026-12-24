@@ -616,6 +616,9 @@ void samovar_reset() {
   // состояния доводит beer_reset_stage_state() из reset_process_state() ниже, а
   // уведомление - проверка сразу за этим блоком.
   if (!request_lua_mode_stop()) SendMsg(TR(MENU_LUA_STOP_FAILED, "Не удалось остановить Lua: runtime lock занят."), WARNING_MSG);
+  // После запроса остановки: дорабатывающий прогон уже не поднимет снятое реле
+  // (lua_wrapper_digitalWrite).
+  heater_lua_outputs_off();
 #endif
   // Штатное завершение могло выйти раньше своего уведомления: у варки job Lua
   // подтверждает остановку лишь на следующем тике, и beer_finish() возвращается,

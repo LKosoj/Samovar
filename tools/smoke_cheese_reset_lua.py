@@ -115,6 +115,7 @@ void reset_focus() {}
 void set_menu_screen(int) {}
 void stop_active_process_for_mode() { stopCalls++; }
 bool request_lua_mode_stop() { genericLuaStopCalls++; return true; }
+void heater_lua_outputs_off() {}
 void SendMsg(const char*, MessageType) { messages++; }
 void reset_sensor_counter() { resetCounterCalls++; }
 

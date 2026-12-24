@@ -423,6 +423,7 @@ static void detector_on_auto_resume() {}
 static bool detector_trend_settled() { return false; }
 static void apply_row_stop_pause_policy() {}
 static void set_body_temp() {}
+static void body_temp_avg_tick() {}
 static bool is_steam_stable() { return false; }
 static uint32_t body_temp_capture_deadline = 0;
 static bool body_temp_autoset_allowed() { return false; }

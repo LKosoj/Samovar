@@ -2,7 +2,7 @@
 """Поведенческая регресс-проверка эскалации в alarm.h::check_alarm().
 
 Тест берёт РЕАЛЬНОЕ тело температурного лимита (блок
-"if ((SteamSensor.avgTemp >= MAX_STEAM_TEMP || ... ) && PowerOn) { ... }")
+"if ((SteamSensor.avgTemp >= MAX_STEAM_TEMP || ... ) && (PowerOn || lua_heater_channel_raised())) { ... }")
 из alarm.h через extract_function_body — без переписывания логики — и
 подставляет его в минимальный host-харнесс, замокав только downstream-
 зависимости (queue_samovar_command, request_emergency_stop, SendMsg).
@@ -31,8 +31,8 @@ ROOT = Path(__file__).resolve().parents[1]
 # так тест ловит переформулировку условия, а не только тела.
 OUTER_IF_SIGNATURE = (
     "if ((SteamSensor.avgTemp >= MAX_STEAM_TEMP || WaterSensor.avgTemp >= MAX_WATER_TEMP || "
-    "TankSensor.avgTemp >= SamSetup.DistTemp || sensor_temp_at_least(ACPSensor, MAX_ACP_TEMP)) "
-    "&& PowerOn)"
+    "(PowerOn && TankSensor.avgTemp >= SamSetup.DistTemp) || sensor_temp_at_least(ACPSensor, MAX_ACP_TEMP)) "
+    "&& (PowerOn || lua_heater_channel_raised()))"
 )
 
 HARNESS_TEMPLATE = I18N_INCLUDE + r'''
@@ -80,6 +80,8 @@ static DSSensor TankSensor;
 static DSSensor ACPSensor;
 static SetupEEPROM SamSetup;
 static bool PowerOn = false;
+static bool luaHeaterRaised = false;
+bool lua_heater_channel_raised() { return luaHeaterRaised; }
 
 // ACP-датчик не является предметом этого теста, упрощённая, но
 // поведенчески достаточная реализация (реальная функция живёт в alarm.h).
@@ -134,6 +136,7 @@ static void reset_fixture() {
   ACPSensor.avgTemp = 20.0f;
   SamSetup.DistTemp = 96.0f;
   PowerOn = false;
+  luaHeaterRaised = false;
   sendMsgCalls = 0;
   queueCalls = 0;
   lastQueuedCommand = SAMOVAR_NONE;
@@ -234,6 +237,33 @@ static void test_power_off_guard_blocks_everything() {
   check(emergencyStopCalls == 0, "при PowerOn=false аварийный останов не должен вызываться");
 }
 
+// Lua поднял реле нагрева мимо PowerOn: перегрев пара, воды и ТСА обязан
+// вызвать аварийный останов, как и при PowerOn.
+static void test_lua_raised_heater_overheat_triggers_emergency_stop() {
+  DSSensor* sensors[] = {&SteamSensor, &WaterSensor, &ACPSensor};
+  const float hot[] = {99.0f, 76.0f, 76.0f};
+  for (int i = 0; i < 3; i++) {
+    reset_fixture();
+    luaHeaterRaised = true;
+    check_alarm_temp_limit_block();
+    check(emergencyStopCalls == 0, "нагрев из Lua при нормальных температурах не должен вызывать аварию");
+    sensors[i]->avgTemp = hot[i];
+    check_alarm_temp_limit_block();
+    check(emergencyStopCalls == 1 && queueCalls == 0,
+          "РЕГРЕСС: перегрев при нагреве из Lua (PowerOn=false) должен вызывать аварийный останов");
+  }
+}
+
+// Лимит куба - штатное завершение программы: без PowerOn завершать нечего.
+static void test_lua_raised_heater_ignores_tank_limit() {
+  reset_fixture();
+  luaHeaterRaised = true;
+  TankSensor.avgTemp = 97.0f;  // >= DistTemp
+  check_alarm_temp_limit_block();
+  check(queueCalls == 0 && emergencyStopCalls == 0 && sendMsgCalls == 0,
+        "лимит куба без PowerOn не должен завершать программу");
+}
+
 int main() {
   test_tank_limit_queue_success_no_emergency_stop();
   test_tank_limit_queue_failure_triggers_emergency_stop();
@@ -242,6 +272,8 @@ int main() {
   test_tank_and_acp_limit_simultaneously_triggers_emergency_stop();
   test_steam_limit_alone_triggers_emergency_stop();
   test_power_off_guard_blocks_everything();
+  test_lua_raised_heater_overheat_triggers_emergency_stop();
+  test_lua_raised_heater_ignores_tank_limit();
   if (failures != 0) return 1;
   std::cout << "alarm.h tank temp-limit escalation behaviour checks passed\n";
   return 0;

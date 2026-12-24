@@ -45,6 +45,10 @@ int beer_set_cooling_outputs(bool) { return ACTUATOR_COMMAND_APPLIED; }
 char program_type_at(uint8_t i) { return program[i].WType; }
 void set_heater_state_flag(bool state) { @FLAG@ }
 void heater_boost_output_off() { @OFF@ }
+int emergencyStopMux=0;
+#define portENTER_CRITICAL(mux) ((void)(mux))
+#define portEXIT_CRITICAL(mux) ((void)(mux))
+void heater_main_output_off_locked() { mainPin=!SamSetup.rele1; }
 void setHeaterPosition(bool state) { @SET@ }
 void boil_tick() { if(SamSetup.UseST) { @BOIL_ON@ } else { @BOIL_OFF@ } }
 void transition(uint8_t targetProgram) { @TRANSITION@ }

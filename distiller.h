@@ -263,7 +263,8 @@ void check_alarm_distiller() {
   //сбросим паузу события безопасности
   mode_clear_alarm_pause_if_expired();
 
-  if (PowerOn && !mode_check_powered_cooling_sensors(TR(DIST_MODE_NAME, "Дистилляция"))) return;
+  // Lua мог поднять канал нагрева мимо PowerOn - датчики проверяем и тогда.
+  if ((PowerOn || lua_heater_channel_raised()) && !mode_check_powered_cooling_sensors(TR(DIST_MODE_NAME, "Дистилляция"))) return;
 
 #ifdef SAMOVAR_USE_POWER
   check_power_error();

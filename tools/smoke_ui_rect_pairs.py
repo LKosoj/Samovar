@@ -368,7 +368,7 @@ int main(){end_hook(PROGRAM_MAX);return check(closeCalls==1&&closeOutcome==RUNTI
 struct String { String(){} String(const char*){} String(unsigned){} String& operator+=(const String&){return *this;} }; String operator+(String a,const String&){return a;}
 enum { UI_WAIT_RECT_PROGRAM_PAUSE=6, NOTIFY_MSG=2 }; struct Row { unsigned Volume; }; static Row program[1]={{17}}; static unsigned num=0; struct Sensor{float BodyTemp;}; static Sensor SteamSensor,PipeSensor,WaterSensor,TankSensor;
 static unsigned long now=1000,t_min=0; static bool program_Pause=false; static int pairBegin=0,lastReason=-1,stops=0; static unsigned short CurrrentStepperSpeed=12; static String p_s;
-static unsigned long millis(){return now;} static void runtime_pair_begin(int reason,const char*,int){pairBegin++;lastReason=reason;} static void stopService(){stops++;} static void stepper_safe_set_max_speed(int){} static void stepper_safe_stop_reset(){}
+static unsigned long millis(){return now;} static void runtime_pair_begin(int reason,const char*,int){pairBegin++;lastReason=reason;} static void stopService(){stops++;} static void stepper_safe_set_max_speed(int){} static void stepper_safe_stop_reset(){} static void body_temp_avg_reset(){}
 void p_hook(){ @BODY@ } bool check(bool x,const char*m){if(!x)std::fprintf(stderr,"FAIL: %s\\n",m);return x;} int main(){p_hook();return check(program_Pause&&pairBegin==1&&lastReason==UI_WAIT_RECT_PROGRAM_PAUSE&&stops==1&&t_min==18000&&CurrrentStepperSpeed==0,"P row must begin q6 and stop withdrawal")?0:1;}'''.replace("@BODY@", pause_row)
     code, output = compile_run(pause_cpp)
     if code:

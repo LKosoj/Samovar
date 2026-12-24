@@ -237,9 +237,18 @@ void check_alarm() {
   //сбросим паузу события безопасности
   mode_clear_alarm_pause_if_expired();
 
-  if (!PowerOn) {
+  // Lua мог поднять канал нагрева сырым digitalWrite мимо PowerOn -
+  // надзор датчиков обязан работать так же, как при PowerOn.
+  if (!PowerOn && !lua_heater_channel_raised()) {
     unassignedSensorsHandled = false;
   } else if (!rectification_ds_sensors_assigned()) {
+    // Признак Lua перечитываем: штатный стоп на другом ядре мог пройти после первой проверки.
+    if (!PowerOn && lua_heater_channel_raised()) {
+      // Греет сам скрипт: после штатного выключения он поднимет реле снова,
+      // остановить его может только аварийная защёлка.
+      request_emergency_stop(TR(ALARM_RECT_SENSORS_UNASSIGNED, "Аварийное отключение! Ректификация: датчики не назначены"));
+      return;
+    }
     // Не назначены (адрес 0xFF) — это конфигурация, не отказ датчика в процессе.
     // Сирена и аварийная защёлка здесь мешают открыть настройки. Нагрев гасим
     // штатной командой; emergency только если очередь команд не приняла POWER_OFF.
@@ -402,7 +411,9 @@ void check_alarm() {
   mode_update_water_pump_pid(SamSetup.SetACPTemp < 45.0f ? 45.0f : SamSetup.SetACPTemp);
 
   //Проверяем, что температурные параметры не вышли за предельные значения
-  if ((SteamSensor.avgTemp >= MAX_STEAM_TEMP || WaterSensor.avgTemp >= MAX_WATER_TEMP || TankSensor.avgTemp >= SamSetup.DistTemp || sensor_temp_at_least(ACPSensor, MAX_ACP_TEMP)) && PowerOn) {
+  //Lua мог поднять канал нагрева мимо PowerOn - отсечка по перегреву обязана сработать и тогда.
+  //Лимит куба (DistTemp) - штатное завершение программы, он остаётся только при PowerOn.
+  if ((SteamSensor.avgTemp >= MAX_STEAM_TEMP || WaterSensor.avgTemp >= MAX_WATER_TEMP || (PowerOn && TankSensor.avgTemp >= SamSetup.DistTemp) || sensor_temp_at_least(ACPSensor, MAX_ACP_TEMP)) && (PowerOn || lua_heater_channel_raised())) {
     //Если с температурой проблемы - выключаем нагрев, пусть оператор разбирается
     const bool steamOvertemp = SteamSensor.avgTemp >= MAX_STEAM_TEMP;
     const bool waterOvertemp = WaterSensor.avgTemp >= MAX_WATER_TEMP;

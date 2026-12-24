@@ -115,6 +115,7 @@ static const int RELE_CHANNEL4 = 4;
 static void heater_boost_output_off() { digitalWrite(RELE_CHANNEL4, !SamSetup.rele4); }
 static void mode_clear_alarm_pause_if_expired() {}
 static bool mode_check_powered_cooling_sensors(const char*) { return true; }
+bool lua_heater_channel_raised() { return false; }
 static void mode_stop_cooling_pump_if_started() {}
 static void mode_request_overheat_emergency_if_needed() {}
 static void mode_request_water_flow_emergency_if_needed() {}

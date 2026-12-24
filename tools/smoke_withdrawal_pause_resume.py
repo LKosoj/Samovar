@@ -225,6 +225,7 @@ static bool body_temp_autoset_allowed() { return bodyTempAutosetAllowedFixture; 
 static bool steamStableFixture = false;
 static bool is_steam_stable() { return steamStableFixture; }
 static uint32_t body_temp_capture_deadline = 0;
+static void body_temp_avg_tick() {}
 
 static int applyRowStopPausePolicyCalls = 0;
 static void apply_row_stop_pause_policy() { applyRowStopPausePolicyCalls++; }

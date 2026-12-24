@@ -107,6 +107,7 @@ static bool mode_control_queues_idle() {
 static void stop_local_mode_actuators() {
   digitalWrite(RELE_CHANNEL2, !SamSetup.rele2);
   digitalWrite(RELE_CHANNEL3, !SamSetup.rele3);
+  heater_lua_outputs_off();
   mixer_status = false;
   valve_status = false;
 #ifdef USE_WATER_PUMP

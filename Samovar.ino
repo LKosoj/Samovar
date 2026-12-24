@@ -1285,6 +1285,15 @@ static void tick_report_sensor_errors() {
       SendMsg(kSensorSetupFields[i].errorMessage, ALARM_MSG);
     }
   }
+
+  // Барометр читается раз в ~4 с, 15 неудач подряд - около минуты. Одно сообщение на сбой.
+  static bool barometerReported = false;
+  if (!PowerOn || bme_err_count == 0) {
+    barometerReported = false;
+  } else if (bme_err_count >= 15 && !barometerReported) {
+    barometerReported = true;
+    SendMsg(TR(MAIN_ERR_BAROMETER, "Барометр не отвечает: поправка температуры считается по последнему известному давлению."), WARNING_MSG);
+  }
 }
 
 
@@ -2369,6 +2378,7 @@ void triggerSysTicker(void *parameter) {
 #endif
 #ifdef SAMOVAR_USE_POWER
       get_current_power();
+      tick_power_drift_warning();
 #endif
 
       bool readDsTemperatures = false;

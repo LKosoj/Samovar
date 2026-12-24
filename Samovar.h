@@ -747,6 +747,7 @@ const float EVAPORATION_FACTOR = 4.8f;
 uint8_t DScnt = 0;
 uint8_t STcnt = 0;                                              // Счетчик для записи текущего статуса
 bool bmefound = true;
+volatile uint8_t bme_err_count = 0;                             // Неудачные чтения барометра подряд
 volatile bool PowerOn = false;                                  // Индикатор включенного питания
 volatile bool PauseOn = false;                                  // Индикатор постановки отбора на паузу
 volatile bool StepperMoving = false;                            // Индикатор движущегося шагового двигателя

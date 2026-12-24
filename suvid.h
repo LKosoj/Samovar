@@ -115,7 +115,8 @@ inline void check_alarm_suvid() {
   // Вода и ТСА в Сувиде опциональны (термостат работает и без охлаждения контура) —
   // авария только если датчик заявлен и невалиден. Куб (TankSensor) обязателен:
   // без него термостату не по чему регулировать нагрев.
-  if (PowerOn) {
+  // Lua мог поднять канал нагрева мимо PowerOn - проверяем и тогда.
+  if (PowerOn || lua_heater_channel_raised()) {
     if (optional_sensor_failed(WaterSensor) && process_sensor_failed(TR(SUVID_MODE_NAME, "Сувид"), TR(SUVID_SENSOR_WATER, "воды"))) return;
     if (optional_sensor_failed(ACPSensor) && process_sensor_failed(TR(SUVID_MODE_NAME, "Сувид"), TR(SUVID_SENSOR_ACP, "ТСА"))) return;
     if (!sensor_valid(TankSensor) && process_sensor_failed(TR(SUVID_MODE_NAME, "Сувид"), TR(SUVID_SENSOR_TANK, "куба"))) return;

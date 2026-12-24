@@ -118,12 +118,14 @@ static Bmp180PressureFilter bmp180PressureFilter = {0.0f, false, 0};
 
 #ifdef USE_BMP280
 #include <Adafruit_BMP280.h>
+#include "bmp180_pressure_filter.h"
 #define BME_STRING "BMP280"
 Adafruit_BMP280 bme;  // I2C
 #endif
 
 #ifdef USE_BME280
 #include <Adafruit_BME280.h>
+#include "bmp180_pressure_filter.h"
 #define BME_STRING "BME280"
 Adafruit_BME280 bme;  // I2C
 #endif
@@ -204,6 +206,9 @@ void BME_getvalue(bool fl) {
     bme_pressure = -1;
     return;
   }
+  // Считаем чтение неудачным, пока не получено правдоподобное давление: при сбое
+  // bme_pressure остаётся прежним, предупреждает tick_report_sensor_errors().
+  if (bme_err_count < UINT8_MAX) bme_err_count++;
   if (xSemaphoreTake(xI2CSemaphore, (TickType_t)(50 / portTICK_RATE_MS)) == pdTRUE) {
 #ifdef USE_BME680
     // Tell BME680 to begin measurement.
@@ -219,6 +224,7 @@ void BME_getvalue(bool fl) {
 
     bme_temp = bme.temperature;
     bme_pressure = bme.pressure / 100 * 0.75;
+    bme_err_count = 0;
     //bme_humidity = bme.humidity;
 
     //filtered_val += (val - filtered_val) * 0.01;
@@ -231,6 +237,7 @@ void BME_getvalue(bool fl) {
       const float rawMmHg = event.pressure * 0.75f;
       if (bmp180_pressure_filter_update(bmp180PressureFilter, rawMmHg)) {
         bme_pressure = bmp180PressureFilter.value;
+        bme_err_count = 0;
       }
       float temp;
       bme.getTemperature(&temp);
@@ -240,12 +247,22 @@ void BME_getvalue(bool fl) {
 
 #ifdef USE_BMP280
     bme_temp = bme.readTemperature();
-    bme_pressure = bme.readPressure() / 100 * 0.75;
+    // Библиотека не сообщает об ошибке I2C, а возвращает мусор - отсекаем по диапазону.
+    const float rawMmHg = bme.readPressure() / 100 * 0.75;
+    if (bmp180_pressure_raw_plausible(rawMmHg)) {
+      bme_pressure = rawMmHg;
+      bme_err_count = 0;
+    }
 #endif
 
 #ifdef USE_BME280
     bme_temp = bme.readTemperature();
-    bme_pressure = bme.readPressure() / 100 * 0.75;
+    // Библиотека не сообщает об ошибке I2C, а возвращает мусор - отсекаем по диапазону.
+    const float rawMmHg = bme.readPressure() / 100 * 0.75;
+    if (bmp180_pressure_raw_plausible(rawMmHg)) {
+      bme_pressure = rawMmHg;
+      bme_err_count = 0;
+    }
 #endif
     xSemaphoreGive(xI2CSemaphore);
   }

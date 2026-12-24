@@ -1787,7 +1787,13 @@ void check_alarm_nbk() {// вызывается из Samovar.ino, надо ра�
     mode_stop_cooling_pump_if_started(); // стоп водяной насос
   }
 
-  if (!PowerOn) { // нет нагрева - больше ничего не проверяем
+  if (!PowerOn) { // процесса нет - ниже только его логика (насос, вода, регулятор)
+    // Lua мог поднять канал нагрева мимо PowerOn - тогда нужны одни аварийные проверки.
+    if (lua_heater_channel_raised()) {
+      if (!mode_check_powered_cooling_sensors(TR(NBK_MODE_NAME, "НБК"))) return;
+      mode_request_overheat_emergency_if_needed();
+      mode_request_water_flow_emergency_if_needed();
+    }
     return;
   }
 

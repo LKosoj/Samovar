@@ -80,6 +80,7 @@ static void set_pump_pwm(int duty) {
 
 static void mode_clear_alarm_pause_if_expired() {}
 static bool mode_check_powered_cooling_sensors(const char*) { return true; }
+bool lua_heater_channel_raised() { return false; }
 // [9b, не в фокусе теста] Открытие/закрытие охлаждения не проверяется здесь
 // (см. smoke_bk_full_route.py) - константные заглушки, всегда "не сейчас".
 static bool mode_should_open_cooling(bool, bool, bool) { return false; }

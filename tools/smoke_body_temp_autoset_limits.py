@@ -27,6 +27,8 @@ struct { bool useautospeed=true; uint8_t autospeed=5; } SamSetup;
 struct { float currentTrend=0.05f,tempVariance=0,correctionFactor=1; unsigned long lastCorrectionTime=0; int detectorStatus=0; } impurityDetector;
 float bme_pressure=760,body_temp_row_base=0,body_temp_pipe_row_base=0;
 uint32_t body_temp_capture_deadline=0;
+float body_temp_avg_steam[15],body_temp_avg_pipe[15];
+uint8_t body_temp_avg_count=0;
 float CurrentBaseSpeedRate=1,ActualVolumePerHour=1;
 uint16_t CurrrentStepperSpeed=1000;
 uint8_t ProgramNum=1;
@@ -127,6 +129,7 @@ int main() {
 '''
 FUNCTIONS = (
     ("detector", "inline bool body_temp_autoset_allowed()"),
+    ("detector", "inline float body_temp_average(const float* points, float current)"),
     ("logic", "void set_body_temp()"),
     ("detector", "bool is_first_body_program_after_heads(uint8_t currentProgram, ProgramType currentType)"),
     ("detector", "inline float get_detector_correction_step()"),

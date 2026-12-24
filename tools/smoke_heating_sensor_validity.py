@@ -295,13 +295,13 @@ for name, text, signature, tokens in [
         "distiller",
         distiller_text,
         "void check_alarm_distiller()",
-        ["if (PowerOn && !mode_check_powered_cooling_sensors(TR(DIST_MODE_NAME, \"Дистилляция\"))) return;"],
+        ["if ((PowerOn || lua_heater_channel_raised()) && !mode_check_powered_cooling_sensors(TR(DIST_MODE_NAME, \"Дистилляция\"))) return;"],
     ),
     (
         "BK",
         bk_text,
         "void check_alarm_bk()",
-        ["if (PowerOn && !mode_check_powered_cooling_sensors(TR(BK_MODE_NAME, \"БК\"))) return;"],
+        ["if ((PowerOn || lua_heater_channel_raised()) && !mode_check_powered_cooling_sensors(TR(BK_MODE_NAME, \"БК\"))) return;"],
     ),
 ]:
     if not text:

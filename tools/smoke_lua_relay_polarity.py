@@ -35,7 +35,9 @@ from smoke_helpers import extract_braced_block_after, extract_function_body, str
 ROOT = Path(__file__).resolve().parents[1]
 
 HARNESS_TEMPLATE = r'''
+#include <cstdint>
 #include <iostream>
+#include <string>
 
 #define LOW 0
 #define HIGH 1
@@ -50,6 +52,8 @@ HARNESS_TEMPLATE = r'''
 
 struct SamSetupType { bool rele1; bool rele2; bool rele3; bool rele4; };
 static SamSetupType SamSetup;
+enum SAMOVAR_MODE { SAMOVAR_BEER_MODE, SAMOVAR_CHEESE_MODE };
+SAMOVAR_MODE Samovar_Mode = SAMOVAR_BEER_MODE;
 
 static int emergencyStopMux;
 static bool locked = false;
@@ -61,7 +65,8 @@ static int lastPin = -1;
 static int lastVal = -1;
 static int writeCalls = 0;
 
-static void digitalWrite(int pin, int val) {
+// Уровень uint8_t, как у настоящего примитива Arduino: 256 превращается в 0.
+static void digitalWrite(int pin, unsigned char val) {
   if ((pin == RELE_CHANNEL1 || pin == RELE_CHANNEL4) && !locked) unsafeHeaterAccess = true;
   lastPin = pin;
   lastVal = val;
@@ -111,6 +116,25 @@ inline void lua_set_heater_channel_raised(int pin, bool raised) {
 
 inline void lua_track_heater_channel_write(int pin, int level) {
 @TRACK_HEATER_WRITE_BODY@
+}
+
+// Настоящие запрос остановки и признак "прогон застал остановку".
+#define pdMS_TO_TICKS(ms) (ms)
+static bool runtime_state_lock(int) { return true; }
+static void runtime_state_unlock(bool) {}
+enum LuaJobType { LUA_JOB_NONE, LUA_JOB_SCRIPT };
+static bool SetScriptOff, loop_lua_fl, lua_start_requested, lua_program_job;
+static std::string lua_job_script;
+static LuaJobType lua_job_type;
+static uint32_t lua_active_execution_ticket = 0;
+static uint32_t lua_stopped_execution_ticket = 0;
+
+inline bool lua_active_execution_stopped() {
+@STOPPED_BODY@
+}
+
+static bool request_lua_mode_stop() {
+@MODE_STOP_BODY@
 }
 
 static void run_digital_write(int a, int b) {
@@ -277,6 +301,20 @@ int main() {
   run_digital_write(RELE_CHANNEL1, HIGH);
   check(!lua_heater_channel_raised(), "RELE_CHANNEL1 releN=false: HIGH - это ВЫКЛ, флаг обязан снятья");
 
+  // Уровень больше байта: пин и учёт обязаны совпасть при обеих полярностях.
+  const int wide[] = {256, 512, -256, 257};
+  for (int polarity = 0; polarity < 2; polarity++) {
+    SamSetup.rele1 = SamSetup.rele4 = polarity != 0;
+    for (int level : wide) {
+      run_digital_write(RELE_CHANNEL1, level);
+      check(lastVal == 1, "RELE_CHANNEL1: ненулевой уровень обязан уйти на пин как HIGH");
+      check(luaHeaterChannel1Raised == (lastVal == polarity), "RELE_CHANNEL1: учёт разошёлся с уровнем на пине");
+      run_digital_write(RELE_CHANNEL4, level);
+      check(lastVal == 1, "RELE_CHANNEL4: ненулевой уровень обязан уйти на пин как HIGH");
+      check(luaHeaterChannel4Raised == (lastVal == polarity), "RELE_CHANNEL4: учёт разошёлся с уровнем на пине");
+    }
+  }
+
   // Два канала независимы, но lua_heater_channel_raised() - это ИЛИ по обоим:
   // пока поднят хотя бы один, надзор обязан быть включён.
   SamSetup.rele1 = true;
@@ -301,6 +339,27 @@ int main() {
   check(writeCalls == 0, "защёлка взведена: запись на пин обязана быть подавлена (проверено выше, дублируем инвариант)");
   check(!lua_heater_channel_raised(), "защёлка взведена: учёт обязан сброситься в false вместе с реальным пином");
   g_heaterSafetyLatched = false;
+
+  // Прогон, заставший остановку Lua: реле нагрева больше не поднять, остальные выводы
+  // доступны. Признак не меняется - по нему сброс снимет уже поднятое реле.
+  SamSetup.rele1 = SamSetup.rele4 = true;
+  lua_active_execution_ticket = 7;
+  run_digital_write(RELE_CHANNEL1, HIGH);
+  check(request_lua_mode_stop(), "остановка Lua не принята");
+  writeCalls = 0;
+  run_digital_write(RELE_CHANNEL1, LOW);
+  run_digital_write(RELE_CHANNEL4, HIGH);
+  check(writeCalls == 0, "остановленный прогон пишет в реле нагрева");
+  check(luaHeaterChannel1Raised && !luaHeaterChannel4Raised, "остановленный прогон изменил признак реле");
+  run_digital_write(RELE_CHANNEL2, HIGH);
+  check(writeCalls == 1, "остановленному прогону закрыто не только реле нагрева");
+  // Следующий прогон и запуск при простое Lua не ограничены.
+  lua_active_execution_ticket = 8;
+  run_digital_write(RELE_CHANNEL4, HIGH);
+  check(luaHeaterChannel4Raised, "новому прогону закрыто реле нагрева");
+  lua_active_execution_ticket = 0;
+  request_lua_mode_stop();
+  check(!lua_active_execution_stopped(), "остановка без активного прогона закрыла реле нагрева");
 
   check(!unsafeHeaterAccess, "heater checks and writes must hold emergency lock");
   if (failures != 0) return 1;
@@ -362,6 +421,12 @@ def build_harness() -> str:
     harness = harness.replace("@SET_HEATER_RAISED_BODY@", set_heater_raised_body)
     harness = harness.replace("@TRACK_HEATER_WRITE_BODY@", track_heater_write_body)
     harness = harness.replace("@BODY@", body)
+    harness = harness.replace(
+        "@STOPPED_BODY@", extract_function_body(code, "inline bool lua_active_execution_stopped()")
+    )
+    harness = harness.replace(
+        "@MODE_STOP_BODY@", extract_function_body(code, "inline bool request_lua_mode_stop()")
+    )
     harness = harness.replace("@PINMODE_BODY@", pinmode_body)
     return harness
 

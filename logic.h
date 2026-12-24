@@ -262,6 +262,8 @@ void withdrawal(void) {
   const bool detectorWaitWasActive = program_Wait;
   const bool pauseWasActive = PauseOn;
 
+  body_temp_avg_tick();
+
   // ОБРАБОТКА ДЕТЕКТОРА ПРИМЕСЕЙ
   process_impurity_detector();
   if ((!detectorWaitWasActive && program_Wait) ||
@@ -1224,6 +1226,7 @@ void run_program(uint8_t num) {
     }
   } else if (program[num].WType == 'P') {
     //Сбрасываем Т тела, так как при изменении напряжения на регуляторе изменяется Т в царге.
+    body_temp_avg_reset();
     SteamSensor.BodyTemp = 0;
     PipeSensor.BodyTemp = 0;
     WaterSensor.BodyTemp = 0;
@@ -1258,8 +1261,12 @@ void set_body_temp() {
   ProgramType currentType = current_program_type();
   if (program_type_one_of(currentType, "BCP")) {
     SteamSensor.Start_Pressure = bme_pressure;
-    SteamSensor.BodyTemp = SteamSensor.avgTemp;
-    PipeSensor.BodyTemp = PipeSensor.avgTemp;
+    // Первый захват - по среднему за минуту. Повторный (автоподъём, ручная установка) -
+    // по текущему показанию: на росте среднее отстаёт, условие автоподъёма осталось бы
+    // истинным и Т тела переставлялась бы на каждом проходе loop().
+    const bool firstCapture = SteamSensor.BodyTemp == 0;
+    SteamSensor.BodyTemp = firstCapture ? body_temp_average(body_temp_avg_steam, SteamSensor.avgTemp) : SteamSensor.avgTemp;
+    PipeSensor.BodyTemp = firstCapture ? body_temp_average(body_temp_avg_pipe, PipeSensor.avgTemp) : PipeSensor.avgTemp;
     WaterSensor.BodyTemp = WaterSensor.avgTemp;
     TankSensor.BodyTemp = TankSensor.avgTemp;
     // [Ф4] Первый захват в строке - опора предела автоподъёма BODY_TEMP_AUTOSET_MAX_RISE.

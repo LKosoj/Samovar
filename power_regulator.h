@@ -100,6 +100,11 @@ inline bool heater_outputs_enable_locked(uint8_t outputs, bool setPowerOn) {
 // остаётся на месте вызова. Дешёвая и без локов специально: вызывается в т.ч. из
 // apply_heater_outputs_off_locked() внутри уже взятой portENTER_CRITICAL(&emergencyStopMux).
 inline void heater_boost_output_off() {
+#ifdef USE_LUA
+  // Учёт "поднято из Lua" снимаем ДО записи: если Lua вклинится между ними, флаг
+  // останется лишним (надзор сработает), а не потеряется при включённом реле.
+  lua_set_heater_channel_raised(RELE_CHANNEL4, false);
+#endif
   digitalWrite(RELE_CHANNEL4, !SamSetup.rele4);
 }
 
@@ -186,8 +191,25 @@ inline void set_power_worker_ready(bool ready) {
 }
 
 inline void heater_main_output_off_locked() {
+#ifdef USE_LUA
+  // Без сброса авария и проверки датчиков повторялись бы каждую секунду при снятом реле.
+  lua_set_heater_channel_raised(RELE_CHANNEL1, false);
+#endif
   digitalWrite(RELE_CHANNEL1, !SamSetup.rele1);
   heaterMainRelayOn = false;
+}
+
+// Снимает только реле, поднятые из Lua: смена режима и сброс в простое до set_power(false)
+// не доходят. Безусловно снимать нельзя - при штатном стопе реле 1 ждёт команды сна
+// регулятору. Признаки проверяем по отдельности: lua_heater_channel_raised() в сыре не
+// видит реле 4 (слив), а после смены режима оно считалось бы нагревом.
+inline void heater_lua_outputs_off() {
+#ifdef USE_LUA
+  portENTER_CRITICAL(&emergencyStopMux);
+  if (luaHeaterChannel1Raised) heater_main_output_off_locked();
+  if (luaHeaterChannel4Raised) heater_boost_output_off();
+  portEXIT_CRITICAL(&emergencyStopMux);
+#endif
 }
 
 // keepMainRelay=true - штатное выключение с UART-регулятором (порядок 6.27): реле 1
@@ -429,7 +451,14 @@ inline ActuatorCommandResult set_power(bool On, bool enqueueResetCommand) {
 #ifdef SAMOVAR_USE_POWER
   // Порядок 6.27: реле 4 сразу, команда сна регулятору через 700 мс при ещё включённом
   // реле 1, реле 1 - через 200 мс после неё (POWER_TRANSITION_OFF_RESET_WAIT).
-  force_heater_output_off_locked(false, true);
+  bool keepMainRelay = true;
+#ifdef USE_LUA
+  // В реле 1 писала и Lua: с выключенным PowerOn аварийный надзор принял бы эти ~0,9 с за
+  // нагрев из скрипта и взвёл защёлку. Снимаем реле сразу вместе с признаком, как при аварии:
+  // сброс одного признака оставил бы включённое реле без надзора.
+  keepMainRelay = !luaHeaterChannel1Raised;
+#endif
+  force_heater_output_off_locked(false, keepMainRelay);
 #else
   force_heater_output_off_locked(false);
 #endif
@@ -775,6 +804,40 @@ void check_power_error() {
   power_err_cnt = 0;
 }
 
+static const float POWER_DRIFT_RATIO = 0.10f;
+static const uint32_t POWER_DRIFT_MS = 60000UL;
+
+// Небольшое, но устойчивое отклонение от уставки (просела сеть, регулятор не держит
+// задание): нагрев не трогаем, только предупреждаем один раз на отклонение. Отклонение
+// больше 20 % и потерю связи обрабатывает check_power_error(). Новая уставка начинает
+// отсчёт заново - регулятору нужно время её отработать.
+void tick_power_drift_warning() {
+#ifndef __SAMOVAR_DEBUG
+  static bool counting = false;
+  static bool reported = false;
+  static float countedTarget = 0;
+  static uint32_t since = 0;
+
+  const float target = target_power_volt;
+  const float actual = current_power_volt;
+  if (!SamSetup.CheckPower || !PowerOn || !reg_online || !current_power_mode_is(POWER_WORK_MODE) ||
+      actual < 0 || target <= 0 || fabsf(actual - target) <= target * POWER_DRIFT_RATIO) {
+    counting = false;
+    reported = false;
+    return;
+  }
+  if (!counting || countedTarget != target) {
+    counting = true;
+    countedTarget = target;
+    since = millis();
+    return;
+  }
+  if (reported || millis() - since < POWER_DRIFT_MS) return;
+  reported = true;
+  SendMsg(String(TR(PWR_DRIFT_HEAD, "Нагрев отличается от задания: задано ")) + String(target, 1) +
+          TR(PWR_DRIFT_ACTUAL, ", фактически ") + String(actual, 1) + " " + PWR_SIGN, WARNING_MSG);
+#endif
+}
 
 //получаем текущие параметры работы регулятора напряжения
 void get_current_power() {

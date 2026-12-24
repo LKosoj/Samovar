@@ -168,6 +168,44 @@ static uint32_t body_temp_capture_deadline = 0;
 static float body_temp_row_base = 0.0f;
 static float body_temp_pipe_row_base = 0.0f;
 
+// Скользящее среднее Т пара и царги за последнюю минуту - для первого захвата Т тела.
+// avgTemp - это последнее показание с шагом DETECTOR_SENSOR_QUANT_C, и одно случайное
+// чтение сдвигало бы опору всех пауз строки. Детектор ведёт историю только одного
+// датчика и бывает выключен, поэтому окно своё: точка раз в 4 чтения датчиков (~4 с).
+static const uint8_t BODY_TEMP_AVG_POINTS = 15;
+static const uint8_t BODY_TEMP_AVG_STEP = 4;
+static float body_temp_avg_steam[BODY_TEMP_AVG_POINTS];
+static float body_temp_avg_pipe[BODY_TEMP_AVG_POINTS];
+static uint8_t body_temp_avg_count = 0;
+static uint8_t body_temp_avg_index = 0;
+static uint32_t body_temp_avg_ds_counter = 0;
+
+inline void body_temp_avg_reset() {
+  body_temp_avg_count = 0;
+  body_temp_avg_index = 0;
+}
+
+inline void body_temp_avg_tick() {
+  const uint32_t dsCounter = DSUpdateCounter;
+  const uint32_t elapsed = dsCounter - body_temp_avg_ds_counter;
+  if (elapsed < BODY_TEMP_AVG_STEP) return;
+  // Сбор прерывался (другой режим, простой) - старые точки к колонне уже не относятся.
+  if (elapsed > BODY_TEMP_AVG_STEP * 3) body_temp_avg_reset();
+  body_temp_avg_ds_counter = dsCounter;
+  body_temp_avg_steam[body_temp_avg_index] = SteamSensor.avgTemp;
+  body_temp_avg_pipe[body_temp_avg_index] = PipeSensor.avgTemp;
+  body_temp_avg_index = (body_temp_avg_index + 1) % BODY_TEMP_AVG_POINTS;
+  if (body_temp_avg_count < BODY_TEMP_AVG_POINTS) body_temp_avg_count++;
+}
+
+// Пока точек нет, среднее - это само текущее показание.
+inline float body_temp_average(const float* points, float current) {
+  if (body_temp_avg_count == 0) return current;
+  float sum = 0.0f;
+  for (uint8_t i = 0; i < body_temp_avg_count; i++) sum += points[i];
+  return sum / body_temp_avg_count;
+}
+
 // [Ф4] Разрешён ли ещё автоподъём Т тела в этой строке: ни пар, ни царга не ушли
 // выше своей опоры больше, чем на BODY_TEMP_AUTOSET_MAX_RISE. Без опор - не разрешён.
 inline bool body_temp_autoset_allowed() {

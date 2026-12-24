@@ -216,6 +216,7 @@ inline float power_work_mode_threshold();
 inline void apply_program_power_row(float power);
 inline void set_power_mode(String Mode);
 void check_power_error();
+void tick_power_drift_warning();
 void get_current_power();
 float get_steam_alcohol(float t);
 float get_alcohol(float t);

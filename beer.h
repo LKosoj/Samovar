@@ -5,6 +5,7 @@
 #include "Samovar.h"
 #include "samovar_api.h"
 #include "runtime_helpers.h"
+#include "mode_common.h"
 #include "program_io.h"
 #include "pumppwm.h"
 #if USE_ADAPTIVE_PID
@@ -770,7 +771,16 @@ inline void beer_check_cooling_limits() {
  *        кипячении (см. set_heater_state(BOILING_TEMP + 5, temp) выше).
  */
 inline void beer_check_wort_overheat_limit() {
-  if (!PowerOn) return;
+  if (!PowerOn) {
+    // Lua мог поднять канал нагрева мимо PowerOn: строка программы тогда не следит ни за
+    // датчиками, ни за охлаждением - проверяем здесь. Куб обязателен, вода и ТСА - если назначены.
+    if (!lua_heater_channel_raised()) return;
+    const char* modeName = Samovar_Mode == SAMOVAR_CHEESE_MODE ? TR(CHEESE_MODE_NAME, "Сыр") : TR(BEER_MODE_NAME, "Пиво");
+    if (!sensor_valid(TankSensor) && process_sensor_failed(modeName, TR(BEER_SENSOR_TANK, "куба"))) return;
+    if (optional_sensor_failed(WaterSensor) && process_sensor_failed(modeName, TR(BEER_SENSOR_WATER, "воды"))) return;
+    if (optional_sensor_failed(ACPSensor) && process_sensor_failed(modeName, TR(BEER_SENSOR_ACP, "ТСА"))) return;
+    mode_request_overheat_emergency_if_needed();
+  }
   if (sensor_temp_at_least(TankSensor, BOILING_TEMP + 5)) {
     request_emergency_stop(TR(BEER_ESTOP_WORT_OVERTEMP, "Аварийное отключение! Превышена максимальная температура сусла"));
   }
@@ -1658,7 +1668,9 @@ void setHeaterPosition(bool state) {
     }
 #else
     set_current_power_mode_value(POWER_WORK_MODE);
-    digitalWrite(RELE_CHANNEL1, !SamSetup.rele1);
+    portENTER_CRITICAL(&emergencyStopMux);
+    heater_main_output_off_locked();
+    portEXIT_CRITICAL(&emergencyStopMux);
 #endif
   }
 }
