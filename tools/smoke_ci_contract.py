@@ -559,6 +559,7 @@ class BrowserTestRunnerTests(unittest.TestCase):
             "test_mode_logic_ui_browser.py",
             "test_mode_page_cache_browser.py",
             "test_mode_navigation_browser.py",
+            "test_nbk_controls_browser.py",
             "test_numeric_input_ui_browser.py",
             "test_p03_runtime_pairs_browser.py",
             "test_profile_operation_ui_browser.py",
