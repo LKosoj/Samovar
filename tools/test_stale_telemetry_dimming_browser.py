@@ -88,9 +88,12 @@ BROWSER_TEST = r'''async page => {
   fixtureRecovered.latestMessageSequence = 1;
   fixtureRecovered.events = [{messageSequence:1, Msg:'Тревога после обрыва', msglvl:0}];
   delete invalid.latestMessageSequence;
+  await page.clock.install();
+  let resumeAllowed;
   let releaseFirst;
   const firstAllowed = new Promise(resolve => { releaseFirst = resolve; });
   await page.route('**/ajax*', async route => {
+    if (phase === 'resuming') await resumeAllowed;
     if (phase === 'starting') await firstAllowed;
     if (phase === 'invalid') return route.fulfill({json: invalid});
     if (phase === 'offline') {
@@ -132,6 +135,31 @@ BROWSER_TEST = r'''async page => {
   }
   if (before.powerLabel !== 'Выключить нагрев') {
     throw new Error('expected power button to show heating ON label while online, got ' + JSON.stringify(before.powerLabel));
+  }
+
+  // Браузер приостановил таймеры фоновой вкладки. Ждём новый ответ без сирены.
+  for (const sleepDuringRequest of [false, true]) {
+    let releaseResume;
+    resumeAllowed = new Promise(resolve => { releaseResume = resolve; });
+    phase = 'resuming';
+    const nextRequest = page.waitForRequest('**/ajax*');
+    if (!sleepDuringRequest) await page.clock.fastForward(22000);
+    await nextRequest;
+    if (sleepDuringRequest) await page.clock.fastForward(22000);
+    const pending = await page.evaluate(() => {
+      try { SamovarApp.sendCommand('power=1'); } catch {
+        return document.body.inert && !window.__alarmPlaying &&
+          !document.documentElement.classList.contains('connection-lost');
+      }
+      return false;
+    });
+    if (!pending) throw new Error('Returning to a suspended tab must lock controls without an alarm');
+    phase = 'online';
+    releaseResume();
+    await page.waitForFunction(() => !document.body.inert, null, {timeout: 10000});
+    if (await page.locator('#messages').getByText('Обрыв связи!').count()) {
+      throw new Error('False disconnect logged on tab resume');
+    }
   }
 
   // При обрыве связи время с последнего достоверного ответа продолжает расти.

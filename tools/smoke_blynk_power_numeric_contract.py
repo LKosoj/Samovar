@@ -137,7 +137,14 @@ sem_body = function_body(sem_src, trigger_signature)
 require_ordered_tokens(
     "KVIC startup delay",
     function_body(power, "inline ActuatorCommandResult set_power(bool On, bool enqueueResetCommand)"),
-    ["if (started)", "last_reg_online = millis();", "kvicStartedMs = last_reg_online;", "kvicErrors = 0;"],
+    ["if (started)", "last_reg_online = millis();", "kvicStartedMs = last_reg_online;",
+     "kvicLastValidMs = last_reg_online;", "kvicErrors = 0;"],
+    errors,
+)
+require_ordered_tokens(
+    "KVIC valid reading",
+    function_body(kvic_src, "static inline void commit_kvic_power_response("),
+    ["mark_power_regulator_online();", "kvicLastValidMs = last_reg_online;"],
     errors,
 )
 require_ordered_tokens(
@@ -145,15 +152,17 @@ require_ordered_tokens(
     kvic_body,
     [
         "PowerRegulatorTelemetry parsed = {};",
-        "for (int i = 0; i < crCount; i++)",
-        "parse_kvic_power_response(data.c_str(), parsed)",
+        "if (!line.push((char)c)) continue;",
+        "parse_kvic_power_response(line.data, parsed)",
         "check_kvic_response_streak(result);",
         "if (result.ok())",
+        "result.error == NUMERIC_PARSE_OUT_OF_RANGE",
+        "mark_power_regulator_online();",
         "commit_kvic_power_response(parsed);",
     ],
     errors,
 )
-for token in ("current_power_volt =", "target_power_volt =", "last_reg_online ="):
+for token in ("current_power_volt =", "target_power_volt =", "last_reg_online =", "kvicLastValidMs ="):
     if token in kvic_body:
         errors.append(f"KVIC parser mutates telemetry outside commit helper: {token}")
 

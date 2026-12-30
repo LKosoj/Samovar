@@ -13,6 +13,24 @@ struct PowerRegulatorTelemetry {
   bool hasMode;
 };
 
+// Чтение UART может закончиться в середине строки. Новый T начинает пакет заново.
+struct KvicLine {
+  char data[9];
+  uint8_t length;
+
+  bool push(char c) {
+    if (c == '\r') {
+      const bool complete = length == 8;
+      length = 0;
+      return complete;
+    }
+    if (c == 'T') length = 0;
+    if (length < 8) data[length] = c;
+    if (length < 9) ++length;  // 9 — строка длиннее пакета
+    return false;
+  }
+};
+
 inline NumericParseResult parse_kvic_power_response(
     const char* text,
     PowerRegulatorTelemetry& out) {
@@ -21,13 +39,16 @@ inline NumericParseResult parse_kvic_power_response(
     return numeric_parse_result(NUMERIC_PARSE_INVALID_FORMAT);
   }
 
-  // Ток (первые 3 hex, легаси-границы 31..2549) — сигнатура реального пакета KVIC.
-  // Его невалидность = это не пакет регулятора, бракуем целиком.
+  // При недостоверном напряжении связь подтверждает только полная HEX-строка.
   const char currentText[4] = {text[1], text[2], text[3], '\0'};
   uint16_t currentRaw = 0;
   NumericParseResult result = parse_fixed_hex_uint16(
       currentText, 3, 31, 2549, currentRaw);
-  if (!result.ok()) return result;
+  if (!result.ok()) {
+    if (result.error == NUMERIC_PARSE_OUT_OF_RANGE && strspn(text + 4, "0123456789ABCDEFabcdef") != 4)
+      return numeric_parse_result(NUMERIC_PARSE_INVALID_FORMAT);
+    return result;
+  }
 
   // Пакет реальный. target (0..2550) и mode ('0'..'3') — best-effort: применяем
   // валидные поля, подозрительное отбрасываем, но пакет НЕ бракуем (иначе через

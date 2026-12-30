@@ -931,7 +931,7 @@
   function assertOnline() {
     if (modeChanged) throw new Error('Режим изменился: действие заблокировано.');
     if (bootstrapPending || bootstrapBlocked) throw new Error('Начальные данные ещё не загружены: действие заблокировано.');
-    if (isOffline || (telemetryPageStarted && !lastValidTelemetryAt)) throw new Error('Нет связи: действие заблокировано.');
+    if (isOffline || (telemetryPageStarted && (!lastValidTelemetryAt || telemetryExpired()))) throw new Error('Нет связи: действие заблокировано.');
   }
 
   function renderTelemetryAge() {
@@ -1618,6 +1618,7 @@
     const activeSinks = resolvePollSinks(sinks);
     if (telemetryRequestInFlight) return false;
     telemetryRequestInFlight = true;
+    const expiresAt = Date.now() + TELEMETRY_STALE_MS;
     const ctrl = new AbortController();
     const timer = setTimeout(function () { ctrl.abort(); }, 6000);
     try {
@@ -1627,6 +1628,9 @@
           cache: 'no-store',
           signal: ctrl.signal
         });
+        if (resp.ok) data = await resp.json();
+        // Запрос мог зависнуть вместе с фоновой вкладкой. Дождёмся следующего опроса.
+        if (Date.now() >= expiresAt) return false;
         if (resp.status === 503) {
           // Состояние контроллера временно занято (мьютекс/снапшот) - это не обрыв
           // связи само по себе. Серия 503 не обновляет возраст данных.
@@ -1645,9 +1649,8 @@
           activeSinks.connection(true);
           return false;
         }
-        data = await resp.json();
       } catch (err) {
-        activeSinks.connection(true);
+        if (Date.now() < expiresAt) activeSinks.connection(true);
         return false;
       }
 
@@ -1938,7 +1941,8 @@
     }
     (function updateLiveAge() {
       renderTelemetryAge();
-      setConnectionError();
+      // Возраст данных блокирует управление. Обрыв подтверждает только неудачный опрос.
+      if (telemetryExpired()) document.body.inert = true;
       setTimeout(updateLiveAge, 1000);
     })();
     storeMessageHistory = pageOptions.storeMessageHistory !== false;

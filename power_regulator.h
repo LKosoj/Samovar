@@ -65,6 +65,7 @@ static bool heaterMainRelayOn = false;
 
 #if defined(SAMOVAR_USE_POWER) && !defined(SAMOVAR_USE_RMVK)
 static uint32_t kvicStartedMs = 0;
+static uint32_t kvicLastValidMs = 0;
 static uint8_t kvicErrors = 0;
 #endif
 
@@ -407,6 +408,7 @@ inline ActuatorCommandResult set_power(bool On, bool enqueueResetCommand) {
         last_reg_online = millis();
 #if defined(SAMOVAR_USE_POWER) && !defined(SAMOVAR_USE_RMVK)
         kvicStartedMs = last_reg_online;
+        kvicLastValidMs = last_reg_online;
         kvicErrors = 0;
 #endif
         powerTransition.pendingPowerValueSet = false;
@@ -789,13 +791,27 @@ void check_power_error() {
     //   power_regulator_rmvk.h:  5000 мс (опрос активный, детект быстрее);
     //   power_regulator_sem.h:   5000 мс (опрос активный, детект быстрее).
     // Таймаут здесь (30000 мс) выставлен с запасом поверх обоих значений.
-    if (!reg_online && last_reg_online > 0 && (millis() - last_reg_online) > 30000UL && !current_power_mode_is(POWER_SLEEP_MODE)) {
+#if defined(SAMOVAR_USE_POWER) && !defined(SAMOVAR_USE_RMVK)
+    // Пакеты вне диапазона подтверждают связь, но не продлевают срок годности измерения.
+    portENTER_CRITICAL(&emergencyStopMux);
+    const bool linkLost = !reg_online;
+    const uint32_t lastValidMs = kvicLastValidMs;
+    portEXIT_CRITICAL(&emergencyStopMux);
+    const bool missingReading = (uint32_t)(millis() - lastValidMs) > 30000UL;
+#else
+    const bool linkLost = !reg_online;
+    const bool missingReading = linkLost && last_reg_online > 0 && (millis() - last_reg_online) > 30000UL;
+#endif
+    if (missingReading && !current_power_mode_is(POWER_SLEEP_MODE)) {
       power_err_cnt++;
-      if (power_err_cnt == 2) {
+      if (power_err_cnt == 2 && linkLost) {
         SendMsg((TR(PWR_NO_REGULATOR_LINK, "Нет связи с регулятором!")), ALARM_MSG);
       }
       if (power_err_cnt >= 14) {
-        request_emergency_stop(TR(PWR_EMERGENCY_NO_REGULATOR_LINK, "Аварийное отключение! Нет связи с регулятором нагрева."));
+        if (!linkLost)
+          request_emergency_stop(TR(PWR_EMERGENCY_HEATER_CONTROL, "Аварийное отключение! Ошибка управления нагревателем."));
+        else
+          request_emergency_stop(TR(PWR_EMERGENCY_NO_REGULATOR_LINK, "Аварийное отключение! Нет связи с регулятором нагрева."));
       }
       return;
     }

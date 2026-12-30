@@ -13,7 +13,11 @@ HARNESS = r'''
 #include <cstdint>
 #include <iostream>
 #include <string>
+#define SAMOVAR_USE_POWER
+#define portENTER_CRITICAL(mux) ((void)0)
+#define portEXIT_CRITICAL(mux) ((void)0)
 using String = std::string;
+uint32_t kvicLastValidMs = 1;
 using std::abs;
 constexpr int ALARM_MSG = 0;
 constexpr const char* POWER_SLEEP_MODE = "SLEEP";
@@ -22,7 +26,7 @@ struct { bool CheckPower = true; } SamSetup;
 bool PowerOn = true;
 bool reg_online = true;
 uint32_t last_reg_online = 1;
-uint32_t nowMs = 0;
+uint32_t nowMs = 1;
 uint32_t millis() { return nowMs; }
 String mode = POWER_WORK_MODE;
 bool current_power_mode_is(const char* value) { return mode == value; }
@@ -83,7 +87,7 @@ int main() {
   }
   for (uint32_t start : {1000U, UINT32_MAX - 20000U}) {
     reset(210, 210);
-    last_reg_online = start;
+    kvicLastValidMs = last_reg_online = start;
     reg_online = false;
     for (int second = 1; second <= 43; ++second) {
       nowMs = start + second * 1000U;
@@ -95,6 +99,23 @@ int main() {
     check_power_error();
     check(stops == 1 && !PowerOn, "нет отключения на 14-й проверке без связи");
   }
+  reset(210, 210);
+  kvicLastValidMs = 1000;
+  for (int second = 1; second <= 44; ++second) {
+    last_reg_online = nowMs = 1000 + second * 1000U;
+    check_power_error();
+    check(stops == (second == 44), "неверная выдержка при непрерывных ответах вне диапазона");
+  }
+  check(warnings == 0 && reason == "Аварийное отключение! Ошибка управления нагревателем.",
+        "при приходящих ответах нельзя сообщать об обрыве связи");
+  reset(210, 210);
+  kvicLastValidMs = nowMs;
+  for (int second = 1; second <= 44; ++second) {
+    last_reg_online = nowMs += 1000;
+    if (second == 44) kvicLastValidMs = nowMs;
+    check_power_error();
+  }
+  check(stops == 0 && power_err_cnt == 0, "исправное измерение должно сбрасывать отсчёт");
   for (int disabled = 0; disabled < 5; disabled++) {
     reset(150, 0);
     if (disabled == 0) target_power_volt = 0;

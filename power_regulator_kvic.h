@@ -1,12 +1,14 @@
 #pragma once
 
 static inline void commit_kvic_power_response(const PowerRegulatorTelemetry& parsed) {
-  // Ток валиден по факту разбора пакета; target/mode применяем только если валидны
-  // (best-effort). reg_online держим по факту получения пакета.
+  // Уставку и режим обновляем только при достоверных значениях.
   current_power_volt = parsed.currentValue;
   if (parsed.hasTarget) target_power_volt = parsed.targetValue;
   if (parsed.hasMode) set_current_power_mode_value(String(parsed.mode));
+  portENTER_CRITICAL(&emergencyStopMux);
   mark_power_regulator_online();
+  kvicLastValidMs = last_reg_online;
+  portEXIT_CRITICAL(&emergencyStopMux);
 }
 
 static inline void check_kvic_response_streak(NumericParseResult result) {
@@ -23,62 +25,36 @@ static inline void check_kvic_response_streak(NumericParseResult result) {
 }
 
 void triggerPowerStatus(void *parameter) {
-  static String buffer;
-  const uint16_t MAX_BUFFER_SIZE = 50; // Ограничение размера буфера (5 пакетов по 9 символов + запас)
+  KvicLine line = {};
   while (true) {
     process_pending_power_request();
     ulTaskNotifyTake(pdTRUE, 500 / portTICK_PERIOD_MS);
-    buffer = "";
-    uint16_t readCount = 0;
-    // Читаем данные с ограничением размера буфера
-    while (Serial2.available() && readCount < MAX_BUFFER_SIZE) {
-        char c = Serial2.read();
-        buffer += c;
-        readCount++;
+    PowerRegulatorTelemetry parsed = {};
+    bool packetFound = false;
+    const int available = Serial2.available();
+    for (int i = 0; i < available; ++i) {
+      const int c = Serial2.read();
+      if (c < 0) break;
+      if (!line.push((char)c)) continue;
+      const NumericParseResult result = parse_kvic_power_response(line.data, parsed);
+      check_kvic_response_streak(result);
+      if (result.ok()) {
+        packetFound = true;
+        POWER_DEBUG_LOG(Serial.println("KVIC: " + String(line.data)));
+      } else if (result.error == NUMERIC_PARSE_OUT_OF_RANGE) {
+        portENTER_CRITICAL(&emergencyStopMux);
+        mark_power_regulator_online();
+        portEXIT_CRITICAL(&emergencyStopMux);
+      }
     }
-    // Если накопилось больше лимита - оставляем только последние символы
-    if (buffer.length() > MAX_BUFFER_SIZE) {
-        buffer = buffer.substring(buffer.length() - MAX_BUFFER_SIZE);
-    }
-
-    // Если в буфере есть данные
-    if (buffer.length() >= 9) { // Минимум 9 символов для полного пакета (T1234567\r)
-        // Находим все позиции \r в буфере
-        int crPositions[5]; // Массив для позиций \r (максимум 5 пакетов)
-        int crCount = 0;
-        for (int i = 0; i < buffer.length() && crCount < 5; i++) {
-            if (buffer.charAt(i) == '\r') {
-                crPositions[crCount] = i;
-                crCount++;
-            }
-        }
-
-        // Ошибки считаем по порядку. Парсер меняет parsed только при успехе,
-        // поэтому в конце применяем один раз последний исправный ответ.
-        PowerRegulatorTelemetry parsed = {};
-        bool packetFound = false;
-        for (int i = 0; i < crCount; i++) {
-            int crPos = crPositions[i];
-            // Проверяем, что перед \r есть минимум 8 символов
-            if (crPos >= 8) {
-                // Берем 8 символов перед \r (формат T1234567)
-                String data = buffer.substring(crPos - 8, crPos);
-
-                NumericParseResult result = parse_kvic_power_response(data.c_str(), parsed);
-                check_kvic_response_streak(result);
-                if (result.ok()) {
-                    packetFound = true;
-                    POWER_DEBUG_LOG(Serial.println("KVIC: " + data));
-                }
-            }
-        }
-        if (packetFound) commit_kvic_power_response(parsed);
-    }
+    // Парсер меняет parsed только при успехе. Применяем последнее верное измерение.
+    if (packetFound) commit_kvic_power_response(parsed);
     // Если давно не было ответа от регулятора — считаем его оффлайн.
-    // Таймаут с запасом, т.к. запросы идут пачкой и с задержками.
+    portENTER_CRITICAL(&emergencyStopMux);
     if (reg_online && last_reg_online > 0 && (millis() - last_reg_online) > 15000UL) {
       reg_online = false;
     }
+    portEXIT_CRITICAL(&emergencyStopMux);
   }
 }
 

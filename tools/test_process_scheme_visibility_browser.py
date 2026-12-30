@@ -57,6 +57,12 @@ BROWSER_TEST = r'''async page => {
         current = {...bootstrap, mode, hideProcessScheme:hidden};
         await page.goto(baseUrl + "/" + name, {waitUntil:"load"});
         await page.waitForFunction(() => document.body.inert === false);
+        if (name === "distiller.htm" && !hidden) {
+          for (const layer of ["pipe", "feed"]) {
+            const path = page.locator('#sec-scheme path.' + layer + '[d="M160 314 V80 H302 V100"]');
+            expect(await path.count() === 1, "Паропровод не доходит до змеевика — " + layer);
+          }
+        }
         const result = await page.locator("#sec-scheme").evaluate(node => {
           const column = node.closest('.col-center');
           const grid = node.closest('.grid');

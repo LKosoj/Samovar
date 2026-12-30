@@ -38,6 +38,27 @@ void check_invalid_kvic(const char* text, const char* message) {
         "invalid KVIC response changed output");
 }
 
+void test_kvic_lines() {
+  KvicLine line = {};
+  int count = 0;
+  auto receive = [&](const char* chunk) {
+    for (; *chunk; ++chunk) {
+      if (!line.push(*chunk)) continue;
+      const char* expected[] = {"T8348340", "T7cf7D00", "T0008340", "TFFF8340"};
+      check(count < 4 && !strcmp(line.data, expected[count]), "KVIC line corrupted");
+      ++count;
+    }
+  };
+  receive("T834");
+  receive("8340");
+  check(!count, "KVIC accepted before line ending");
+  receive("\rT7cf7D00\rT0");
+  receive("00");
+  receive("8340\rT12345678\rT123\rT12TFFF8340\r");
+  receive("T8348340\n");
+  check(count == 4, "KVIC lines lost or duplicated");
+}
+
 void test_kvic() {
   PowerRegulatorTelemetry telemetry = {};
   check(parse_kvic_power_response("T01F0000", telemetry).ok() &&
@@ -72,6 +93,11 @@ void test_kvic() {
             telemetry.hasTarget && !telemetry.hasMode,
         "KVIC out-of-range mode digit should be dropped best-effort, not reject packet");
 
+  check(parse_kvic_power_response("T0008340", telemetry).error == NUMERIC_PARSE_OUT_OF_RANGE &&
+        parse_kvic_power_response("TFFF8340", telemetry).error == NUMERIC_PARSE_OUT_OF_RANGE,
+        "KVIC range must remain distinguishable from a broken line");
+  check(parse_kvic_power_response("T000ZZZ0", telemetry).error == NUMERIC_PARSE_INVALID_FORMAT,
+        "broken KVIC line must not confirm communication");
   const char* invalid[] = {
     "", "T01F000", "T01F00000", "X01F0000", "T01E0000", "T9F60000", "T0G10000",
   };
@@ -138,6 +164,7 @@ void test_sem_value() {
 
 int main() {
   static_assert(sizeof(PowerRegulatorTelemetry) <= 12, "telemetry draft budget exceeded");
+  test_kvic_lines();
   test_kvic();
   test_sem_mode();
   test_sem_value();
