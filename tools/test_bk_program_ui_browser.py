@@ -94,6 +94,11 @@ BROWSER_TEST = r'''async page => {
   await page.goto(baseUrl + '/distiller.htm', { waitUntil: 'load' });
   await page.waitForFunction(() => document.getElementById('Status') &&
     document.getElementById('Status').textContent === 'Готов', null, { timeout: 10000 });
+  for (const [field, label] of [['ProcessTimeRemaining', 'Процесс · осталось'], ['TotalTime', 'Процесс · всего']]) {
+    const value = page.locator('#' + field + ', [data-tele="' + field + '"]').last();
+    if (await value.evaluate(el => el.closest('.v').previousElementSibling.textContent) !== label)
+      fail('Неверная подпись прогноза завершения: ' + field);
+  }
   for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 844 });
     const layout = await page.locator('#sec-scheme svg').evaluate(svg => {

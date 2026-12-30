@@ -251,7 +251,7 @@
 #define LANG_LOGIC_OF_APPROX " de ~"
 #define LANG_LOGIC_UNIT_MIN " min"
 #define LANG_LOGIC_DIST_ROW_FORECAST_WAIT "; Pronóstico de línea: esperando datos"
-#define LANG_LOGIC_DIST_PROCESS_LEFT "; Proceso hasta DistTemp, quedan:"
+#define LANG_LOGIC_DIST_PROCESS_LEFT "; Hasta el final: "
 #define LANG_LOGIC_DIST_TOTAL "; Total:"
 #define LANG_LOGIC_DIST_PROCESS_FORECAST_WAIT "; Pronóstico de proceso: esperando hervor/datos"
 #define LANG_LOGIC_BK_MODE "Modo columna de mosto"

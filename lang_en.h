@@ -251,7 +251,7 @@
 #define LANG_LOGIC_OF_APPROX " of ~"
 #define LANG_LOGIC_UNIT_MIN " min"
 #define LANG_LOGIC_DIST_ROW_FORECAST_WAIT "; Line forecast: waiting for data"
-#define LANG_LOGIC_DIST_PROCESS_LEFT "; Process to DistTemp, remaining:"
+#define LANG_LOGIC_DIST_PROCESS_LEFT "; Time to finish: "
 #define LANG_LOGIC_DIST_TOTAL "; Total:"
 #define LANG_LOGIC_DIST_PROCESS_FORECAST_WAIT "; Process forecast: waiting for boiling/data"
 #define LANG_LOGIC_BK_MODE "BC mode"

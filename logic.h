@@ -634,7 +634,7 @@ String get_distiller_status_text() {
       local += TR(LOGIC_DIST_ROW_FORECAST_WAIT, "; Прогноз строки: ожидание данных");
     }
     if (dist_process_prediction_available()) {
-      local += TR(LOGIC_DIST_PROCESS_LEFT, "; Процесс до DistTemp, осталось:") +
+      local += TR(LOGIC_DIST_PROCESS_LEFT, "; До завершения осталось: ") +
           String(get_dist_process_remaining_time(), 1) + TR(LOGIC_UNIT_MIN, " мин");
       local += TR(LOGIC_DIST_TOTAL, "; Всего:") +
           String(get_dist_predicted_total_time(), 1) + TR(LOGIC_UNIT_MIN, " мин");

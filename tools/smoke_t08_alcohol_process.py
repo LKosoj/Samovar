@@ -83,6 +83,9 @@ def run(code: str) -> tuple[int, str]:
 
 def predictor_harness(source: str) -> str:
     predictor = extract_function_body(source, "void updateTimePredictor")
+    start = source.index("struct TimePredictor")
+    predictor_type = source[start:source.index("};", start) + 2]
+    process = extract_function_body(source, "inline bool calculate_dist_process_remaining")
     return f'''{I18N_INCLUDE}
 #include <cmath>
 #include <cstdint>
@@ -91,8 +94,11 @@ typedef char ProgramType;
 static constexpr ProgramType PROGRAM_TYPE_NONE = 0;
 struct WProgram {{ ProgramType WType; float Speed; }};
 struct Sensor {{ float avgTemp; float StartProgTemp; }} TankSensor;
-struct {{ float DistTemp; }} SamSetup = {{90}};
-struct TimePredictor {{ unsigned long startTime, processStartTime, lastUpdateTime; float initialAlcohol, initialSteamAlcohol, initialTemp, processInitialTemp, remainingTime, processRemainingTime, rowPredictedTotalTime, predictedTotalTime; bool baselineValid, rowPredictionAvailable, processPredictionAvailable; }} timePredictor;
+struct {{ float DistTemp; int DistTimeF; }} SamSetup = {{90, 0}};
+static unsigned long d_s_time_min = 0;
+static float d_s_temp_finish = 0;
+{predictor_type}
+static TimePredictor timePredictor;
 static WProgram program[1]; static unsigned char ProgramNum = 0, ProgramLen = 1;
 static bool sessionTimerValid = true; static unsigned long sessionStartTime = 0, now = 60000;
 static constexpr float MIN_TEMP_RATE = .01f, MIN_ALC_RATE = .001f; static constexpr unsigned long PREDICTOR_UPDATE_MS = 30000;
@@ -104,13 +110,17 @@ static float max(float a, float b) {{ return a > b ? a : b; }}
 static bool alcohol_estimate_valid(float value) {{ return value >= 0 && value <= 100; }}
 static float get_alcohol(float t) {{ return t == 39 ? -1 : t; }}
 static float get_steam_alcohol(float t) {{ return t == 39 ? -1 : t + 10; }}
-static bool calculate_dist_process_remaining(float current, float target, float initial, float elapsed, float& remaining) {{ if (current >= target || elapsed <= 0) return false; remaining = (target - current) / ((current - initial) / elapsed); return remaining > 0; }}
+static bool calculate_dist_process_remaining(float currentTemp, float targetTemp, unsigned long now, float& remainingMinutes) {{{process}}}
 void updateTimePredictor() {{{predictor}}}
 static int failures = 0;
 static void check(bool ok, const char* name) {{ if (!ok) {{ std::cerr << "FAIL: " << name << '\\n'; ++failures; }} }}
 static void prepare(char type, float start) {{
   program[0] = {{type, 50}}; TankSensor.avgTemp = 60; TankSensor.StartProgTemp = start;
-  timePredictor = {{0, 0, 0, 70, 80, 50, 50, 0, 0, 0, 0, true, false, false}};
+  timePredictor = {{}};
+  timePredictor.initialAlcohol = 70;
+  timePredictor.initialSteamAlcohol = 80;
+  timePredictor.initialTemp = 50;
+  timePredictor.baselineValid = true;
 }}
 int main() {{
   prepare('A', 39); updateTimePredictor();

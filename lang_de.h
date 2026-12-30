@@ -251,7 +251,7 @@
 #define LANG_LOGIC_OF_APPROX " von ~"
 #define LANG_LOGIC_UNIT_MIN " min"
 #define LANG_LOGIC_DIST_ROW_FORECAST_WAIT "; Zeilenprognose: warte auf Daten"
-#define LANG_LOGIC_DIST_PROCESS_LEFT "; Prozess bis DistTemp, noch:"
+#define LANG_LOGIC_DIST_PROCESS_LEFT "; Bis zum Ende: "
 #define LANG_LOGIC_DIST_TOTAL "; Gesamt:"
 #define LANG_LOGIC_DIST_PROCESS_FORECAST_WAIT "; Prozessprognose: warte auf Kochen/Daten"
 #define LANG_LOGIC_BK_MODE "Maischekolonnen-Modus"

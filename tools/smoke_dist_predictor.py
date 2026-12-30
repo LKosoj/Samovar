@@ -12,10 +12,16 @@ ROOT = Path(__file__).resolve().parents[1]
 
 HARNESS = I18N_INCLUDE + r'''
 #include <cmath>
+#include <cstdint>
 #include <iostream>
 
 static constexpr float MIN_TEMP_RATE = 0.01f;
 
+@TIME_PREDICTOR@
+static TimePredictor timePredictor = {};
+struct { int DistTimeF; } SamSetup = {};
+static unsigned long d_s_time_min = 0;
+static float d_s_temp_finish = 0;
 @HELPER@
 
 static int failures = 0;
@@ -32,17 +38,38 @@ static void check_close(float actual, float expected, const char* message) {
 
 int main() {
   float remaining = -1.0f;
-  check(calculate_dist_process_remaining(90.0f, 98.0f, 86.0f, 20.0f, remaining),
+  for (int i = 0; i < 10; ++i) {
+    const float temp = i < 4 ? 80.0f + i : 89.4f + (i - 4) * 0.1f;
+    check(!calculate_dist_process_remaining(temp, 98, i * 30000UL, remaining),
+          "разгон и первые три минуты измерений не дают надёжного прогноза");
+  }
+  check(calculate_dist_process_remaining(90, 98, 300000UL, remaining),
         "рост после кипения должен дать прогноз до DistTemp");
-  check_close(remaining, 40.0f,
-              "прогноз должен использовать долгосрочную скорость процесса");
+  check_close(remaining, 40.0f, "разгон не должен влиять на оценку скорости");
 
-  remaining = -1.0f;
-  check(!calculate_dist_process_remaining(90.0f, 98.0f, 90.0f, 20.0f, remaining),
+  SamSetup.DistTimeF = 5;
+  for (int i = 1; i <= 12; ++i) {
+    d_s_time_min = 300000UL + i * 30000UL;
+    d_s_temp_finish = 90 + i * 0.05f;
+    check(calculate_dist_process_remaining(90 + i * 0.05f, 98, 300000UL + i * 30000UL, remaining),
+          "прогноз не должен пропадать при замедлении");
+  }
+  check_close(remaining, 74.0f, "после замедления прогноз должен забыть быстрый участок");
+  SamSetup.DistTimeF = 0;
+  for (int i = 1; i <= 12; ++i)
+    calculate_dist_process_remaining(91, 98, 660000UL + i * 30000UL, remaining);
+  check(!calculate_dist_process_remaining(91, 98, 1050000UL, remaining),
         "нулевая скорость не должна публиковать ложный нулевой прогноз");
-
-  remaining = -1.0f;
-  check(calculate_dist_process_remaining(98.0f, 98.0f, 90.0f, 20.0f, remaining),
+  SamSetup.DistTimeF = 10;
+  d_s_time_min = 690000UL;
+  d_s_temp_finish = 91;
+  check(calculate_dist_process_remaining(91, 98, 1080000UL, remaining),
+        "при стабильной температуре учитывается таймер завершения");
+  check_close(remaining, 3.5f, "учтено уже прошедшее время стабильной температуры");
+  SamSetup.DistTimeF = 0;
+  check(!calculate_dist_process_remaining(93, 98, 1500000UL, remaining),
+        "после длинной паузы старые точки должны быть отброшены");
+  check(calculate_dist_process_remaining(98, 98, 1530000UL, remaining),
         "достижение DistTemp является валидным завершённым прогнозом");
   check_close(remaining, 0.0f, "на DistTemp остаток должен быть нулём");
 
@@ -71,7 +98,9 @@ static uint8_t ProgramLen = 1;
 static bool program_type_empty(ProgramType value) { return value == PROGRAM_TYPE_NONE; }
 
 struct Sensor { float avgTemp; float StartProgTemp; };
-struct Setup { float DistTemp; };
+struct Setup { float DistTemp; int DistTimeF; };
+static unsigned long d_s_time_min = 0;
+static float d_s_temp_finish = 0;
 static Sensor TankSensor = {};
 static Setup SamSetup = {};
 static TimePredictor timePredictor = {};
@@ -140,9 +169,11 @@ static void configure_predictor_before_wrap() {
   timePredictor = {};
   timePredictor.baselineValid = true;
   timePredictor.initialTemp = 80.0f;
-  timePredictor.processInitialTemp = 80.0f;
   timePredictor.startTime = beforeWrap;
-  timePredictor.processStartTime = beforeWrap;
+  timePredictor.processStartTime = beforeWrap - 300000UL;
+  float remaining = 0;
+  for (int i = 0; i < 6; ++i)
+    calculate_dist_process_remaining(80.4f + i * 0.1f, 98, beforeWrap - (5 - i) * 30000UL, remaining);
   timePredictor.lastUpdateTime = beforeWrap;
   sessionTimerValid = true;
   sessionStartTime = beforeWrap;
@@ -164,7 +195,6 @@ static void configure_slow_t_row() {
   timePredictor = {};
   timePredictor.baselineValid = true;
   timePredictor.initialTemp = 80.0f;
-  timePredictor.processInitialTemp = 80.0f;
   timePredictor.startTime = 0UL;
   timePredictor.processStartTime = 0UL;
   timePredictor.lastUpdateTime = 90000UL;
@@ -270,12 +300,21 @@ def main() -> int:
 
     helper = (
         "bool calculate_dist_process_remaining("
-        "float currentTemp, float targetTemp, float initialTemp, "
-        "float elapsedMinutes, float& remainingMinutes) {"
+        "float currentTemp, float targetTemp, unsigned long now, float& remainingMinutes) {"
         + helper_body
         + "}"
     )
-    harness = HARNESS.replace("@HELPER@", helper)
+    def definition(token: str) -> str:
+        start = raw.find(token)
+        if start < 0:
+            raise ValueError(f"missing definition: {token}")
+        end = raw.find("};", start)
+        if end < 0:
+            raise ValueError(f"unterminated definition: {token}")
+        return raw[start:end + 2]
+
+    predictor_type = definition("struct TimePredictor")
+    harness = HARNESS.replace("@HELPER@", helper).replace("@TIME_PREDICTOR@", predictor_type)
     with tempfile.TemporaryDirectory(prefix="samovar-dist-predictor-") as temp_dir:
         temp = Path(temp_dir)
         def compile_and_run(name: str, source: str) -> subprocess.CompletedProcess[str]:
@@ -321,17 +360,8 @@ def main() -> int:
             print("FAIL: мутация process forecast пережила тест", file=sys.stderr)
             return 1
 
-        def definition(token: str) -> str:
-            start = raw.find(token)
-            if start < 0:
-                raise ValueError(f"missing definition: {token}")
-            end = raw.find("};", start)
-            if end < 0:
-                raise ValueError(f"unterminated definition: {token}")
-            return raw[start:end + 2]
-
         wrap_harness = (
-            WRAP_HARNESS.replace("@TIME_PREDICTOR@", definition("struct TimePredictor"))
+            WRAP_HARNESS.replace("@TIME_PREDICTOR@", predictor_type)
             .replace("@PREDICTION_REASON@", definition("enum DistPredictionReason"))
             .replace("@PROCESS_HELPER@", helper)
             .replace("@UPDATE@", "void updateTimePredictor() {" + update_body + "}")

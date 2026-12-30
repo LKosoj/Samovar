@@ -251,7 +251,7 @@
 #define LANG_LOGIC_OF_APPROX " / ~"
 #define LANG_LOGIC_UNIT_MIN " min"
 #define LANG_LOGIC_DIST_ROW_FORECAST_WAIT "; 本行预测: 等待数据"
-#define LANG_LOGIC_DIST_PROCESS_LEFT "; 流程至 DistTemp, 剩余:"
+#define LANG_LOGIC_DIST_PROCESS_LEFT "; 距结束还剩："
 #define LANG_LOGIC_DIST_TOTAL "; 总计:"
 #define LANG_LOGIC_DIST_PROCESS_FORECAST_WAIT "; 流程预测: 等待沸腾/数据"
 #define LANG_LOGIC_BK_MODE "醪塔模式"

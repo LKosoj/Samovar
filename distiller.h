@@ -19,8 +19,12 @@ struct TimePredictor {
     float predictedTotalTime;          ///< Прогнозируемое общее время (мин)
     float remainingTime;               ///< Оставшееся время (мин)
     float initialSteamAlcohol;         ///< Начальная крепость пара (для строк 'P'/'R')
-    float processInitialTemp;           ///< Температура на фронте кипения
-    float processRemainingTime;         ///< Остаток процесса до DistTemp
+    static constexpr uint8_t SAMPLE_COUNT = 13; // 6 минут с шагом 30 с
+    unsigned long sampleTime[SAMPLE_COUNT];
+    float sampleTemp[SAMPLE_COUNT];
+    uint8_t sampleCount;
+    uint8_t nextSample;
+    float processRemainingTime;         ///< Остаток до штатного завершения
     float rowPredictedTotalTime;        ///< Полная оценка текущей строки
     bool baselineValid;                 ///< Крепость и температура захвачены после кипения
     bool rowPredictionAvailable;
@@ -402,7 +406,8 @@ void resetTimePredictor() {
     timePredictor.initialSteamAlcohol =
         boil_started ? get_steam_alcohol(TankSensor.avgTemp) : -1.0f;
     timePredictor.initialTemp = TankSensor.avgTemp;
-    timePredictor.processInitialTemp = TankSensor.avgTemp;
+    timePredictor.sampleCount = 0;
+    timePredictor.nextSample = 0;
     timePredictor.lastUpdateTime = now;
     timePredictor.predictedTotalTime = 0;
     timePredictor.remainingTime = 0;
@@ -420,17 +425,50 @@ void resetTimePredictor() {
 inline bool calculate_dist_process_remaining(
     float currentTemp,
     float targetTemp,
-    float initialTemp,
-    float elapsedMinutes,
+    unsigned long now,
     float& remainingMinutes) {
     const float delta = targetTemp - currentTemp;
     if (delta <= 0.0f) {
         remainingMinutes = 0.0f;
         return true;
     }
-    if (elapsedMinutes <= 0.0f) return false;
-    const float rate = (currentTemp - initialTemp) / elapsedMinutes;
-    if (rate <= MIN_TEMP_RATE) return false;
+    // Первые две минуты после закипания ещё заметен разгон куба.
+    TimePredictor& p = timePredictor;
+    if (now - p.processStartTime < 120000UL) return false;
+    p.sampleTime[p.nextSample] = now;
+    p.sampleTemp[p.nextSample] = currentTemp;
+    p.nextSample = (p.nextSample + 1) % TimePredictor::SAMPLE_COUNT;
+    if (p.sampleCount < TimePredictor::SAMPLE_COUNT) ++p.sampleCount;
+
+    // Наклон прямой по последним измерениям. Считаем от текущей точки,
+    // чтобы не терять точность и учитывать реальные интервалы между замерами.
+    float sumX = 0, sumY = 0, sumXX = 0, sumXY = 0;
+    uint8_t n = 0;
+    for (uint8_t i = 0; i < p.sampleCount; ++i) {
+        const unsigned long age = now - p.sampleTime[i];
+        if (age > 360000UL) continue;
+        const float x = age / 60000.0f;
+        const float y = currentTemp - p.sampleTemp[i];
+        sumX += x;
+        sumY += y;
+        sumXX += x * x;
+        sumXY += x * y;
+        ++n;
+    }
+    if (n < 7) return false; // минимум три минуты наблюдений
+    const float rate = (n * sumXY - sumX * sumY) / (n * sumXX - sumX * sumX);
+    // Таймер завершения сбросится при выходе за ±0.1 °C от d_s_temp_finish.
+    // Учитываем его, только если по текущему тренду он успеет сработать раньше.
+    if (currentTemp > 90 && SamSetup.DistTimeF > 0) {
+        const float left = SamSetup.DistTimeF - (now - d_s_time_min) / 60000.0f;
+        const float change = rate * left;
+        if (left >= 0 && change < delta &&
+            fabsf(currentTemp - d_s_temp_finish + change) <= 0.1f) {
+            remainingMinutes = left;
+            return true;
+        }
+    }
+    if (!(rate > MIN_TEMP_RATE)) return false;
     remainingMinutes = delta / rate;
     return true;
 }
@@ -541,14 +579,11 @@ void updateTimePredictor() {
         }
     }
 
-    const float processElapsed =
-        (currentTime - timePredictor.processStartTime) / 60000.0f;
     float processRemaining = 0.0f;
     if (calculate_dist_process_remaining(
           currentTemp,
           SamSetup.DistTemp,
-          timePredictor.processInitialTemp,
-          processElapsed,
+          currentTime,
           processRemaining)) {
         timePredictor.processRemainingTime = processRemaining;
         timePredictor.processPredictionAvailable = true;
