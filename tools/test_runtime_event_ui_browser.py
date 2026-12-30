@@ -783,10 +783,10 @@ BROWSER_TEST = r'''async page => {
       try {
         SamovarApp.init({ threshold: 3 });
         await SamovarApp.pollAjax(function () {});
-        now = 6999;
+        now = 20999;
         await SamovarApp.pollAjax(function () {});
         const beforeAge = document.documentElement.classList.contains('connection-lost');
-        now = 7000;
+        now = 21000;
         await SamovarApp.pollAjax(function () {});
         await new Promise(resolve => setTimeout(resolve, 120));
         const stale = document.documentElement.classList.contains('connection-lost');

@@ -87,6 +87,8 @@ bool PowerOn = false;
 bool mode_switch_barrier_active = false;
 int16_t Samovar_Mode = 0;
 bool mode_available_in_build(int16_t mode) { return mode != 6; }
+enum { UI_CONTROL_SOURCE_OPERATION = 5 };
+int uiHeaterControlSource = 0;
 bool reg_online = false;
 uint32_t last_reg_online = 0;
 const char* power_text_ptr = "";
@@ -192,6 +194,7 @@ int main() {
   // убедиться, что блокировка не мешает нормальному включению. ---
   reset_fixture();
   ActuatorCommandResult ok = set_power(true, false);
+  check(uiHeaterControlSource == UI_CONTROL_SOURCE_OPERATION, "new heating session did not reset source");
   check(ok == ACTUATOR_COMMAND_APPLIED, "без единой причины блокировки set_power(true) обязан успешно включаться");
   check(sentMessages.empty(), "успешное включение не должно слать сообщение об отказе");
 

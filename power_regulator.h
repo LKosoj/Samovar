@@ -32,6 +32,9 @@ static PowerTransitionState powerTransition = {
 static SafetyHeaterBarrierState heaterSafetyState = {false, false, false, 0};
 static SafetyRegulatorRequestState regulatorRequestState = {};
 
+// Источник последней принятой уставки. Ответы регулятора его не меняют.
+static UiControlSource uiHeaterControlSource = UI_CONTROL_SOURCE_UNKNOWN;
+
 #ifdef SAMOVAR_USE_SEM_AVR
 static constexpr uint32_t POWER_REGULATOR_REQUEST_TIMEOUT_MS = 10000;
 #else
@@ -59,6 +62,11 @@ static bool powerWorkerReady = false;
 // digitalWrite(RELE_CHANNEL1) под emergencyStopMux. По нему решается, есть ли смысл
 // проверять исход команды регулятору: обесточенный прибор молчит штатно.
 static bool heaterMainRelayOn = false;
+
+#if defined(SAMOVAR_USE_POWER) && !defined(SAMOVAR_USE_RMVK)
+static uint32_t kvicStartedMs = 0;
+static uint8_t kvicErrors = 0;
+#endif
 
 inline void notify_power_worker() {
 #ifdef SAMOVAR_USE_POWER
@@ -394,8 +402,13 @@ inline ActuatorCommandResult set_power(bool On, bool enqueueResetCommand) {
         !power_transition_phase_is_off(powerTransition.transition.phase)) {
       started = heater_outputs_enable_locked(SAFETY_HEATER_OUTPUT_MAIN, true);
       if (started) {
+        uiHeaterControlSource = UI_CONTROL_SOURCE_OPERATION;
         reg_online = false;
         last_reg_online = millis();
+#if defined(SAMOVAR_USE_POWER) && !defined(SAMOVAR_USE_RMVK)
+        kvicStartedMs = last_reg_online;
+        kvicErrors = 0;
+#endif
         powerTransition.pendingPowerValueSet = false;
         powerTransition.pendingPowerGeneration = 0;
         powerTransition.pendingPowerRegulatorGeneration = 0;
@@ -769,19 +782,19 @@ void check_power_error() {
 #ifndef __SAMOVAR_DEBUG
   if (SamSetup.CheckPower && PowerOn) {
     // 1) Потеря связи с регулятором: отключаем нагрев при длительном отсутствии ответа.
-    // [L-10] Аварийный таймаут здесь — 15000 мс.
+    // [L-10] Аварийный таймаут здесь — 30000 мс.
     // В triggerPowerStatus() reg_online сбрасывается с разными таймаутами намеренно;
     // функция разнесена по бэкендам:
     //   power_regulator_kvic.h: 15000 мс (пакеты идут пассивно, нужен запас);
     //   power_regulator_rmvk.h:  5000 мс (опрос активный, детект быстрее);
     //   power_regulator_sem.h:   5000 мс (опрос активный, детект быстрее).
-    // Таймаут здесь (15000 мс) выставлен с запасом поверх обоих значений.
-    if (!reg_online && last_reg_online > 0 && (millis() - last_reg_online) > 15000UL && !current_power_mode_is(POWER_SLEEP_MODE)) {
+    // Таймаут здесь (30000 мс) выставлен с запасом поверх обоих значений.
+    if (!reg_online && last_reg_online > 0 && (millis() - last_reg_online) > 30000UL && !current_power_mode_is(POWER_SLEEP_MODE)) {
       power_err_cnt++;
       if (power_err_cnt == 2) {
         SendMsg((TR(PWR_NO_REGULATOR_LINK, "Нет связи с регулятором!")), ALARM_MSG);
       }
-      if (power_err_cnt > 6) {
+      if (power_err_cnt >= 14) {
         request_emergency_stop(TR(PWR_EMERGENCY_NO_REGULATOR_LINK, "Аварийное отключение! Нет связи с регулятором нагрева."));
       }
       return;
@@ -793,8 +806,8 @@ void check_power_error() {
         abs((current_power_volt - target_power_volt) / target_power_volt) > 0.2f) {
       power_err_cnt++;
       //if (power_err_cnt == 2) SendMsg(("Ошибка регулятора!"), ALARM_MSG);
-      if (power_err_cnt > 6) set_current_power(target_power_volt);
-      if (power_err_cnt > 12) {
+      if (power_err_cnt > 6) set_current_power(target_power_volt, nullptr, UI_CONTROL_SOURCE_UNKNOWN);
+      if (power_err_cnt >= 26) {
         request_emergency_stop(TR(PWR_EMERGENCY_HEATER_CONTROL, "Аварийное отключение! Ошибка управления нагревателем."));
       }
       return;
@@ -879,7 +892,7 @@ inline bool regulator_mode_from_string(const String& modeText, SafetyRegulatorMo
   return false;
 }
 
-inline ActuatorCommandResult set_current_power(float Volt, uint64_t* generation) {
+inline ActuatorCommandResult set_current_power(float Volt, uint64_t* generation, UiControlSource source) {
   // Отрицательная уставка физически бессмысленна и в вольтах, и в ваттах: трактуем
   // как ноль. Сравнение через !(Volt >= 0) заодно ловит NaN — он тоже уходит в ноль,
   // то есть в SLEEP, а не в непредсказуемое состояние регулятора.
@@ -901,6 +914,7 @@ inline ActuatorCommandResult set_current_power(float Volt, uint64_t* generation)
     return ACTUATOR_COMMAND_FAILED;
   }
   if (power_transition_start_pending_locked()) {
+    if (source != UI_CONTROL_SOURCE_UNKNOWN) uiHeaterControlSource = source;
     target_power_volt = Volt;
     powerTransition.pendingPowerValue = Volt;
     powerTransition.pendingPowerValueSet = true;
@@ -919,6 +933,7 @@ inline ActuatorCommandResult set_current_power(float Volt, uint64_t* generation)
     Volt,
     false
   );
+  if (requestGeneration != 0 && source != UI_CONTROL_SOURCE_UNKNOWN) uiHeaterControlSource = source;
   if (Volt < threshold) target_power_volt = 0;
   portEXIT_CRITICAL(&emergencyStopMux);
   if (generation != nullptr) *generation = requestGeneration;
@@ -956,9 +971,9 @@ inline ActuatorCommandResult current_power_command_status(uint64_t generation) {
 // уставка; иначе (кроме нуля) - дельта к текущей target_power_volt.
 inline void apply_program_power_row(float power) {
   if (abs(power) > PROGRAM_POWER_ABS_THRESHOLD && power > 0) {
-    set_current_power(power);
+    set_current_power(power, nullptr, UI_CONTROL_SOURCE_PROGRAM);
   } else if (power != 0) {
-    set_current_power(target_power_volt + power);
+    set_current_power(target_power_volt + power, nullptr, UI_CONTROL_SOURCE_PROGRAM);
   }
 }
 
@@ -974,6 +989,7 @@ inline void set_power_mode(String Mode) {
   // тем же путём, что и set_current_power(): как нулевую уставку после разгона.
   if (regulatorMode == SAFETY_REGULATOR_MODE_SLEEP && PowerOn &&
       power_transition_start_pending_locked()) {
+    uiHeaterControlSource = UI_CONTROL_SOURCE_OPERATION;
     target_power_volt = 0;
     powerTransition.pendingPowerValue = 0;
     powerTransition.pendingPowerValueSet = true;
@@ -986,6 +1002,7 @@ inline void set_power_mode(String Mode) {
   const uint64_t generation = request_regulator_state_locked(
     regulatorMode, false, 0, regulatorMode == SAFETY_REGULATOR_MODE_SLEEP
   );
+  if (generation != 0 && PowerOn) uiHeaterControlSource = UI_CONTROL_SOURCE_OPERATION;
   portEXIT_CRITICAL(&emergencyStopMux);
   if (generation != 0) notify_power_worker();
   if (generation == 0) {

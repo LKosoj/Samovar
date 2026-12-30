@@ -44,7 +44,8 @@ static int callCount = 0;
 // это симулирует эффект РЕАЛЬНОГО set_current_power() в этих двух точках
 // (обе точки не пересекают SLEEP-порог, так как floor гарантирует значение
 // >= power_work_mode_threshold()).
-void set_current_power(float Volt) { callCount++; target_power_volt = Volt; }
+enum { UI_CONTROL_SOURCE_SAFETY };
+void set_current_power(float Volt, void* = nullptr, int = 0) { callCount++; target_power_volt = Volt; }
 
 @THRESHOLD_BLOCK@
 
@@ -194,11 +195,11 @@ def main() -> int:
     # мультипликативной (SEM) формуле обязано "залипнуть" - мутация ловится
     # РОВНО на этих assert-ах, не на предупреждении компилятора.
     mutated_alarm = alarm_source.replace(
-        "set_current_power(max(target_power_volt - target_power_volt / 100 * 3, power_work_mode_threshold()));",
+        "set_current_power(max(target_power_volt - target_power_volt / 100 * 3, power_work_mode_threshold()), nullptr, UI_CONTROL_SOURCE_SAFETY);",
         "set_current_power(target_power_volt - target_power_volt / 100 * 3);",
         1,
     ).replace(
-        "set_current_power(max(target_power_volt - 1 * PWR_FACTOR, power_work_mode_threshold()));",
+        "set_current_power(max(target_power_volt - 1 * PWR_FACTOR, power_work_mode_threshold()), nullptr, UI_CONTROL_SOURCE_SAFETY);",
         "set_current_power(target_power_volt - 1 * PWR_FACTOR);",
         1,
     )

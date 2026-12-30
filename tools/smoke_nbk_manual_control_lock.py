@@ -125,7 +125,8 @@ static volatile bool pending_voltage_flag = false;
 static volatile float pending_voltage_value = 0;
 static int setCurrentPowerCalls = 0;
 static float lastSetCurrentPowerVolt = -1;
-void set_current_power(float voltage) {
+enum { UI_CONTROL_SOURCE_MANUAL };
+void set_current_power(float voltage, void*, int) {
   setCurrentPowerCalls++;
   lastSetCurrentPowerVolt = voltage;
 }

@@ -184,7 +184,7 @@ if mode_common:
                 "WaterSensor.avgTemp >= ALARM_WATER_TEMP",
                 "set_buzzer(true);",
                 "SendMsg(alarmMessage, ALARM_MSG);",
-                "set_current_power(reduce_power_by_volts(mode_water_alarm_power_base(), reduceVolts));",
+                "set_current_power(reduce_power_by_volts(mode_water_alarm_power_base(), reduceVolts), nullptr, UI_CONTROL_SOURCE_SAFETY);",
             ],
         ),
         (

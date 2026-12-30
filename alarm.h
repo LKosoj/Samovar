@@ -319,9 +319,9 @@ void check_alarm() {
       SendMsg((String)PWR_MSG + TR(ALARM_REDUCING_FROM, " снижаем с ") + (String)target_power_volt, NOTIFY_MSG);
 #ifdef SAMOVAR_USE_SEM_AVR
       // [T14 п.1] Нижняя граница - без неё уход ниже порога SLEEP бесшумно гасит нагрев.
-      set_current_power(max(target_power_volt - target_power_volt / 100 * 3, power_work_mode_threshold()));
+      set_current_power(max(target_power_volt - target_power_volt / 100 * 3, power_work_mode_threshold()), nullptr, UI_CONTROL_SOURCE_SAFETY);
 #else
-      set_current_power(max(target_power_volt - 1 * PWR_FACTOR, power_work_mode_threshold()));
+      set_current_power(max(target_power_volt - 1 * PWR_FACTOR, power_work_mode_threshold()), nullptr, UI_CONTROL_SOURCE_SAFETY);
 #endif
 #endif
       //Если уже реагировали - надо подождать 40 секунд, так как процесс инерционный
@@ -451,7 +451,7 @@ void check_alarm() {
       set_buzzer(true);
       SendMsg(TR(ALARM_WATER_CRIT_SUPPLY_ERR, "Критическая температура воды! Ошибка подачи воды. ") + (String)PWR_MSG + TR(ALARM_REDUCING_FROM, " снижаем с ") + (String)mode_water_alarm_power_base(), ALARM_MSG);
       // [T14 п.1] Нижняя граница - см. симметричный клэмп в reduce_power_by_volts().
-      set_current_power(max(mode_water_alarm_power_base() - mode_water_alarm_power_base() / 100 * 8, power_work_mode_threshold()));
+      set_current_power(max(mode_water_alarm_power_base() - mode_water_alarm_power_base() / 100 * 8, power_work_mode_threshold()), nullptr, UI_CONTROL_SOURCE_SAFETY);
     }
 #else
     //Попробуем снизить напряжение регулятора на 5 вольт, чтобы исключить перегрев колонны.

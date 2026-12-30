@@ -124,9 +124,10 @@ function freshEnv() {
   return { env: env, elements: elements, audio: AudioStub.instances, rootClasses: rootClasses };
 }
 
-function loadApp(fetchImpl) {
+function loadApp(fetchImpl, now) {
   const fresh = freshEnv();
   fresh.env.fetch = fetchImpl;
+  if (now) fresh.env.Date = class extends Date { static now() { return now(); } };
   const context = vm.createContext(fresh.env);
   vm.runInContext(appSource, context, { filename: "app.js" });
   return { app: context.window.SamovarApp, elements: fresh.elements, audio: fresh.audio,
@@ -393,18 +394,19 @@ async function scenarioEspRebootDoesNotWarnSequenceGap() {
 }
 
 async function scenarioConnectionLossSoundsSiren() {
+  let now = 1000;
   const { app, audio, elements, rootClasses } = loadApp(makeFetch([
     { heaterAlarmLatched: 0, heaterAlarmReason: '', latestMessageSequence: 0 },
-  ]));
+  ]), () => now);
   app.setSoundEnabled(true);
-  app.setConnectionError();
-  app.setConnectionError();
-  app.setConnectionError();
+  now += 19999;
+  for (let i = 0; i < 10; i++) app.setConnectionError();
   check(audio.length === 0 || audio[0].playing !== true,
-    "three failed polls must not escalate to a connection-loss siren yet");
+    "repeated failures must not sound the siren before 20 seconds");
+  ++now;
   app.setConnectionError();
   check(elements.messages.innerHTML.indexOf("Обрыв связи") !== -1,
-    "the fourth failed poll must show the connection-loss toast");
+    "20 seconds without data must show the connection-loss toast");
   check(audio.length === 1 && audio[0].playing === true,
     "confirmed connection loss must loop the siren when the browser buzzer is on");
   await new Promise(function (resolve) { setTimeout(resolve, 150); });

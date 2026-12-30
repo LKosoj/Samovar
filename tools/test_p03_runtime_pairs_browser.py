@@ -169,6 +169,11 @@ BROWSER_TEST = r'''async page => {
       const ui = {m:mode,p:mode === 6 ? 12 : 1,e:1,es:1,eo:1,ev:0,eu:1,
         g:[{e:5,es:7,eo:3,ev:30,eu:6}], w:[{q:3,co:1}], n:2,
         c:[{k:1,r:0,a:true,u:8,s:0},{k:2,r:2,a:1,u:3,s:1}]};
+      if (mode === 1) for (const [s, label] of [[1,'по программе'],[2,'вручную'],[4,'защита'],[5,'автоматика']]) {
+        renderTelemetry({...telemetry, ui:{...ui,c:[{k:1,r:210,a:209.9,u:9,s}]}});
+        const text = document.getElementById('ui_control_details').textContent;
+        if (!text.includes('нагрев: задано 210 В, применяется 209.9 В (' + label + ')')) throw Error(text);
+      }
       if (mode === 6) ui.ls = 'Lua без толкования';
       renderTelemetry({...telemetry, ui});
       const detail = document.getElementById('ui_details');

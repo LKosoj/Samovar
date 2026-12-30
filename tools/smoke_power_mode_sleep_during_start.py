@@ -81,6 +81,8 @@ void SendMsg(const String&, int) { sentMessages++; }
 
 bool PowerOn = false;
 float target_power_volt = 0;
+enum { UI_CONTROL_SOURCE_OPERATION = 5 };
+int uiHeaterControlSource = 0;
 
 @PARSE@
 
@@ -103,6 +105,7 @@ static void reset_fixture() {
   sentMessages = 0;
   PowerOn = true;
   target_power_volt = 180.0f;
+  uiHeaterControlSource = 0;
 }
 
 int main() {
@@ -111,6 +114,7 @@ int main() {
   reset_fixture();
   test_startPending = true;
   set_power_mode(POWER_SLEEP_MODE);
+  check(uiHeaterControlSource == UI_CONTROL_SOURCE_OPERATION, "sleep source not updated");
   check(directRequests.empty(), "РЕГРЕСС: «сон» во время включения ушёл прямой заявкой - разгон его перебьёт");
   check(powerTransition.pendingPowerValueSet, "«сон» во время включения обязан быть запаркован");
   check(powerTransition.pendingPowerValue == 0.0f, "запаркованная уставка обязана быть нулевой (ниже порога WORK = сон)");
@@ -122,6 +126,7 @@ int main() {
   // --- Контраст: включение завершено - «сон» идёт обычной прямой заявкой. ---
   reset_fixture();
   set_power_mode(POWER_SLEEP_MODE);
+  check(uiHeaterControlSource == UI_CONTROL_SOURCE_OPERATION, "sleep source not updated");
   check(directRequests.size() == 1, "вне окна включения «сон» обязан идти прямой заявкой");
   check(!directRequests.empty() && directRequests[0].mode == SAFETY_REGULATOR_MODE_SLEEP, "прямая заявка обязана быть сном");
   check(!powerTransition.pendingPowerValueSet, "вне окна включения парковать нечего");
@@ -139,6 +144,7 @@ int main() {
   test_startPending = true;
   PowerOn = false;
   set_power_mode(POWER_SLEEP_MODE);
+  check(uiHeaterControlSource == 0, "inactive command changed heater source");
   check(directRequests.size() == 1, "при PowerOn=false «сон» обязан идти прямой заявкой");
   check(!powerTransition.pendingPowerValueSet, "при PowerOn=false парковки быть не должно");
 

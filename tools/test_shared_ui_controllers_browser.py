@@ -499,6 +499,8 @@ BROWSER_TEST = r'''async page => {
 
   const connectionPage = await openHarness('connection-chart');
   const connection = await connectionPage.evaluate(async () => {
+    let now = 1000;
+    Date.now = () => now;
     window.__removed = [];
     window.__pause = true;
     SamovarApp.startTelemetryPage(function () {}, {
@@ -524,8 +526,10 @@ BROWSER_TEST = r'''async page => {
         pause: window.__audioPauseCount
       };
     }
+    now += 19999;
     SamovarApp.setConnectionError();
     const first = state();
+    ++now;
     SamovarApp.setConnectionError();
     await new Promise(resolve => setTimeout(resolve, 125));
     const second = state();
@@ -590,14 +594,16 @@ BROWSER_TEST = r'''async page => {
 
   const modeConnectionPage = await openHarness('connection-mode');
   const modeConnection = await modeConnectionPage.evaluate(async () => {
+    let now = 1000;
+    Date.now = () => now;
     SamovarApp.startTelemetryPage(function () {}, {
       threshold: 3, storeMessageHistory: true,
       dynamicThemeTitle: false, implicitSystemTheme: false
     });
     await window.__u06FirstRender();
-    SamovarApp.setConnectionError();
-    SamovarApp.setConnectionError();
-    SamovarApp.setConnectionError();
+    now += 19999;
+    for (let i = 0; i < 10; i++) SamovarApp.setConnectionError();
+    ++now;
     const before = document.getElementById('connection_indicator').innerHTML;
     SamovarApp.setConnectionError();
     const after = document.getElementById('connection_indicator').innerHTML;
@@ -611,6 +617,7 @@ BROWSER_TEST = r'''async page => {
   const polling = await pollPage.evaluate(async () => {
     const nativeSetTimeout = window.setTimeout.bind(window);
     const loopTimers = [];
+    let requestTimers = 0;
     const requests = [];
     const logs = [];
     // heaterAlarmLatched/heaterAlarmReason/latestMessageSequence обязательны
@@ -640,7 +647,7 @@ BROWSER_TEST = r'''async page => {
         loopTimers.push(fn);
         return 100000 + loopTimers.length;
       }
-      if (delay === 4000) return nativeSetTimeout(fn, 20);
+      if (delay === 6000) { requestTimers++; return nativeSetTimeout(fn, 20); }
       return nativeSetTimeout(fn, delay);
     };
     const nativeLog = console.log.bind(console);
@@ -712,7 +719,7 @@ BROWSER_TEST = r'''async page => {
     }
     for (let index = 1; index < 9; index++) await next();
     return {
-      concurrentResult, noTimerWhilePending, requests, renders, maxActive,
+      concurrentResult, noTimerWhilePending, requests, renders, maxActive, requestTimers,
       loopTimers: loopTimers.length,
       messages: document.getElementById('messages').textContent,
       history: JSON.parse(localStorage.getItem('samovarHistoryV2') || '[]'),
@@ -720,7 +727,7 @@ BROWSER_TEST = r'''async page => {
     };
   });
   expect(polling.concurrentResult === false && polling.noTimerWhilePending &&
-    polling.maxActive === 1 && polling.loopTimers === 1,
+    polling.maxActive === 1 && polling.loopTimers === 1 && polling.requestTimers === 9,
     'non-overlapping lifecycle mismatch: ' + JSON.stringify(polling));
   expect(JSON.stringify(polling.requests) === JSON.stringify([
     '/ajax?messageCursor=0', '/ajax?messageCursor=0', '/ajax?messageCursor=0',

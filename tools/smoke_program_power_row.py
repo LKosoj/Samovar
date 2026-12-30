@@ -48,7 +48,8 @@ static float lastArg = -999.0f;
 // бы компилятор по unused-function вместо содержательного assert-а. Держится
 // это на проверках callCount/lastArg: без них снятие static меняет ложный
 // улов на молчаливую слепую зону, что хуже.
-void set_current_power(float Volt) { callCount++; lastArg = Volt; }
+enum { UI_CONTROL_SOURCE_PROGRAM };
+void set_current_power(float Volt, void*, int) { callCount++; lastArg = Volt; }
 
 volatile float target_power_volt = 0.0f;
 

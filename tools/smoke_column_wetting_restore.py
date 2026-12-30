@@ -111,7 +111,8 @@ enum ActuatorCommandResult {
 static float last_regulator_request = -1.0f;
 float target_power_volt = 0;
 static ActuatorCommandResult set_current_power_result = ACTUATOR_COMMAND_PENDING;
-ActuatorCommandResult set_current_power(float Volt) {
+enum { UI_CONTROL_SOURCE_PROGRAM = 1 };
+ActuatorCommandResult set_current_power(float Volt, void* = nullptr, int = 0) {
   if (set_current_power_result == ACTUATOR_COMMAND_FAILED) return ACTUATOR_COMMAND_FAILED;
   last_regulator_request = Volt;
   return set_current_power_result;

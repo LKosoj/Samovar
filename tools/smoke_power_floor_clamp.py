@@ -34,7 +34,7 @@ REDUCE_SIGNATURE = "inline float reduce_power_by_volts(float power, float volts)
 
 HLS_START = '#ifdef SAMOVAR_USE_SEM_AVR\n      // [T14 п.1] Нижняя граница - без неё уход ниже порога SLEEP бесшумно гасит нагрев.'
 WATER_START = 'SendMsg(TR(ALARM_WATER_CRIT_SUPPLY_ERR, "Критическая температура воды! Ошибка подачи воды. ")'
-WATER_END = 'set_current_power(max(mode_water_alarm_power_base() - mode_water_alarm_power_base() / 100 * 8, power_work_mode_threshold()));'
+WATER_END = 'set_current_power(max(mode_water_alarm_power_base() - mode_water_alarm_power_base() / 100 * 8, power_work_mode_threshold()), nullptr, UI_CONTROL_SOURCE_SAFETY);'
 
 COMMON_PRELUDE = I18N_INCLUDE + r'''
 #include <iostream>
@@ -49,7 +49,8 @@ static float lastArg = -999.0f;
 // Заглушка НЕ static: единственный вызов лежит во вклеенном коде ниже, и со
 // static мутация, убравшая клэмп, роняла бы компилятор по unused-function
 // вместо содержательного assert-а.
-void set_current_power(float Volt) { callCount++; lastArg = Volt; }
+enum { UI_CONTROL_SOURCE_SAFETY };
+void set_current_power(float Volt, void*, int) { callCount++; lastArg = Volt; }
 
 static int failures = 0;
 static void check(bool condition, const char* message) {

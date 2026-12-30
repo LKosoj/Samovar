@@ -87,8 +87,8 @@
     'mainsVoltage', 'heaterMaxPower', 'cheesePhSlope', 'cheesePhOffset'
   ];
 
-  let offlineCounter = 0;
-  let offlineThreshold = 3;
+  const TELEMETRY_STALE_MS = 20000;
+  let busyWarningThreshold = 3;
   let isOffline = false;
   let runtimeBusyCounter = 0;
   let lastValidTelemetryAt = 0;
@@ -907,7 +907,7 @@
   }
 
   function initConnection(options) {
-    offlineThreshold = options && options.threshold ? options.threshold : 3;
+    busyWarningThreshold = options && options.threshold ? options.threshold : 3;
     connectionIds = options && options.connectionIds ? options.connectionIds : null;
     setConnectionIcon('Green.png');
   }
@@ -980,18 +980,16 @@
     }
   }
 
-  function setConnectionError(staleTelemetry) {
-    if (isOffline) return;
-    if (!staleTelemetry && offlineCounter < offlineThreshold) {
-      offlineCounter++;
-      return;
-    }
+  function telemetryExpired() {
+    return Date.now() - (lastValidTelemetryAt || telemetryStartedAt) >= TELEMETRY_STALE_MS;
+  }
+
+  function setConnectionError() {
+    if (isOffline || !telemetryExpired()) return;
     setConnectionIcon('Red_light.gif');
     connectionAlarm = true;
     addMessage('Обрыв связи!', 0);
     isOffline = true;
-    if (connectionIds) offlineCounter = 0;
-    else offlineCounter++;
     applyStaleVisuals(true);
     if (onConnectionChange) onConnectionChange(true);
   }
@@ -1000,7 +998,6 @@
     connectionAlarm = false;
     setConnectionIcon('Green.png');
     isOffline = false;
-    offlineCounter = 0;
     applyStaleVisuals(false);
     showMessages();
     if (onConnectionChange) onConnectionChange(false);
@@ -1402,8 +1399,9 @@
         if (control.u === 8 && (value === false || value === 0)) return 'выкл';
         return String(value) + (UI_UNIT_NAMES[control.u] ? ' ' + UI_UNIT_NAMES[control.u] : '');
       }
+      const source = control.k === 1 && control.s === 5 ? 'автоматика' : UI_SOURCE_NAMES[control.s];
       return UI_EQUIPMENT_NAMES[control.k] + ': задано ' + valueText(control.r) +
-        ', применяется ' + valueText(control.a) + ' (' + UI_SOURCE_NAMES[control.s] + ')';
+        ', применяется ' + valueText(control.a) + ' (' + source + ')';
     }).join('; ');
     block.style.display = '';
   }
@@ -1596,8 +1594,8 @@
       return {
         message: addMessage,
         log: function (text, data) { console.log(data.crnt_tm + '; ' + text); },
-        connection: function (hasError, staleTelemetry) {
-          if (hasError) setConnectionError(staleTelemetry);
+        connection: function (hasError) {
+          if (hasError) setConnectionError();
           else setConnectionOk();
         }
       };
@@ -1621,7 +1619,7 @@
     if (telemetryRequestInFlight) return false;
     telemetryRequestInFlight = true;
     const ctrl = new AbortController();
-    const timer = setTimeout(function () { ctrl.abort(); }, 4000);
+    const timer = setTimeout(function () { ctrl.abort(); }, 6000);
     try {
       let data;
       try {
@@ -1631,15 +1629,13 @@
         });
         if (resp.status === 503) {
           // Состояние контроллера временно занято (мьютекс/снапшот) - это не обрыв
-          // связи само по себе. Но серия 503 не обновляет показания: когда возраст
-          // последнего валидного /ajax превышает обычный порог опросов, используем
-          // уже существующее состояние устаревших данных.
+          // связи само по себе. Серия 503 не обновляет возраст данных.
           runtimeBusyCounter += 1;
-          if (runtimeBusyCounter >= offlineThreshold) {
+          if (runtimeBusyCounter >= busyWarningThreshold) {
             runtimeBusyCounter = 0;
             activeSinks.message(RUNTIME_BUSY_WARNING, 1);
           }
-          if (Date.now() - (lastValidTelemetryAt || telemetryStartedAt) >= offlineThreshold * 2000) {
+          if (telemetryExpired()) {
             activeSinks.connection(true, true);
           }
           return false;
@@ -1740,7 +1736,7 @@
         return true;
       } catch (err) {
         reportUiError(err, activeSinks.message, true);
-        if (Date.now() - (lastValidTelemetryAt || telemetryStartedAt) >= offlineThreshold * 2000) activeSinks.connection(true, true);
+        if (telemetryExpired()) activeSinks.connection(true, true);
         return false;
       }
     } finally {
@@ -1942,7 +1938,7 @@
     }
     (function updateLiveAge() {
       renderTelemetryAge();
-      if (!isOffline && Date.now() - (lastValidTelemetryAt || telemetryStartedAt) >= offlineThreshold * 2000) setConnectionError(true);
+      setConnectionError();
       setTimeout(updateLiveAge, 1000);
     })();
     storeMessageHistory = pageOptions.storeMessageHistory !== false;

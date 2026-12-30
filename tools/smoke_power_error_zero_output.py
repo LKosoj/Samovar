@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Проверка нулевого выхода РМ через настоящее тело check_power_error()."""
+"""Проверка выдержек защиты регулятора через настоящее тело check_power_error()."""
 import subprocess
 import tempfile
 from pathlib import Path
@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 HARNESS = r'''
 #include <cmath>
+#include <cstdint>
 #include <iostream>
 #include <string>
 using String = std::string;
@@ -20,8 +21,9 @@ constexpr const char* POWER_WORK_MODE = "WORK";
 struct { bool CheckPower = true; } SamSetup;
 bool PowerOn = true;
 bool reg_online = true;
-unsigned long last_reg_online = 1;
-unsigned long millis() { return 20000; }
+uint32_t last_reg_online = 1;
+uint32_t nowMs = 0;
+uint32_t millis() { return nowMs; }
 String mode = POWER_WORK_MODE;
 bool current_power_mode_is(const char* value) { return mode == value; }
 float current_power_volt = 0;
@@ -30,8 +32,10 @@ float requestedVoltage = 0;
 int power_err_cnt = 0;
 int stops = 0;
 String reason;
-void set_current_power(float value) { requestedVoltage = value; }
-void SendMsg(const String&, int) {}
+enum { UI_CONTROL_SOURCE_UNKNOWN };
+void set_current_power(float value, void*, int) { requestedVoltage = value; }
+int warnings = 0;
+void SendMsg(const String&, int) { warnings++; }
 void request_emergency_stop(const String& value) {
   stops++;
   reason = value;
@@ -53,13 +57,18 @@ void reset(float target, float actual) {
   current_power_volt = actual;
   power_err_cnt = 0;
   stops = 0;
+  warnings = 0;
   requestedVoltage = 0;
   reason.clear();
 }
 int main() {
   for (float target : {100.0f, 200.0f}) {
     reset(target, 0);
-    for (int attempt = 0; attempt < 12; attempt++) check_power_error();
+    for (int attempt = 1; attempt <= 25; ++attempt) {
+      check_power_error();
+      if (attempt == 6) check(requestedVoltage == 0, "преждевременный повтор команды");
+      if (attempt == 7) check(requestedVoltage == target, "пропущен повтор команды");
+    }
     check(stops == 0, "нулевой выход не должен обходить штатную выдержку ошибки");
     check(requestedVoltage == target, "повтор команды должен использовать текущую уставку");
     check_power_error();
@@ -69,8 +78,22 @@ int main() {
           "нулевой выход должен сообщать об ошибке управления нагревателем");
 
     reset(target, target * 0.9f);
-    for (int attempt = 0; attempt < 15; attempt++) check_power_error();
+    for (int attempt = 0; attempt < 30; attempt++) check_power_error();
     check(stops == 0 && power_err_cnt == 0, "допустимое отклонение не должно давать аварию");
+  }
+  for (uint32_t start : {1000U, UINT32_MAX - 20000U}) {
+    reset(210, 210);
+    last_reg_online = start;
+    reg_online = false;
+    for (int second = 1; second <= 43; ++second) {
+      nowMs = start + second * 1000U;
+      check_power_error();
+      check(warnings == (second < 32 ? 0 : 1), "изменился срок предупреждения о потере связи");
+    }
+    check(stops == 0 && power_err_cnt == 13, "преждевременное отключение при потере связи");
+    nowMs = start + 44000U;
+    check_power_error();
+    check(stops == 1 && !PowerOn, "нет отключения на 14-й проверке без связи");
   }
   for (int disabled = 0; disabled < 5; disabled++) {
     reset(150, 0);
@@ -79,7 +102,7 @@ int main() {
     if (disabled == 2) PowerOn = false;
     if (disabled == 3) SamSetup.CheckPower = false;
     if (disabled == 4) current_power_volt = -1;
-    for (int attempt = 0; attempt < 15; attempt++) check_power_error();
+    for (int attempt = 0; attempt < 30; attempt++) check_power_error();
     check(stops == 0 && power_err_cnt == 0, "отключённый нагрев или контроль не должны давать аварию");
   }
   if (failures) return 1;

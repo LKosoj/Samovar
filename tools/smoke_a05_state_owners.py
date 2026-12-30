@@ -100,6 +100,11 @@ def production_section(source: str, string_utils_source: str) -> str:
     )
     return f"""
 {ui_wait_reason}
+#ifdef SAMOVAR_USE_POWER
+#define portENTER_CRITICAL(mux) ((void)0)
+#define portEXIT_CRITICAL(mux) ((void)0)
+static UiControlSource uiHeaterControlSource = UI_CONTROL_SOURCE_UNKNOWN;
+#endif
 {re.search(r'static UiControlSource uiWithdrawalControlSource = [^;]+;', source).group(0)}
 {ui_types}
 static UiStateDescriptor s_uiStateCache{{}};
@@ -860,6 +865,16 @@ int main() {
     return 28;
   }
 
+#ifdef SAMOVAR_USE_POWER
+  PowerOn = true;
+  for (auto source : {UI_CONTROL_SOURCE_MANUAL, UI_CONTROL_SOURCE_SAFETY}) {
+    uiHeaterControlSource = source;
+    UiStateDescriptor heater{};
+    ui_add_heater_control(heater);
+    if (heater.controlCount != 1 || heater.controls[0].source != source) return 80;
+  }
+  uiHeaterControlSource = UI_CONTROL_SOURCE_UNKNOWN;
+#endif
   // Реальное извлечённое тело build_ui_state_from_loop(): два подтверждённых
   // значения НБК должны попасть в разные applied-controls, а не в requested.
   Samovar_Mode = SAMOVAR_NBK_MODE;

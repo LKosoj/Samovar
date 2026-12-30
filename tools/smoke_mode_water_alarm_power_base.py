@@ -72,7 +72,8 @@ void SendMsg(const String&, int) { sendMsgCalls++; }
 
 static int setPowerCalls = 0;
 static float lastSetPowerArg = -999.0f;
-void set_current_power(float volt) { setPowerCalls++; lastSetPowerArg = volt; }
+enum { UI_CONTROL_SOURCE_SAFETY };
+void set_current_power(float volt, void*, int) { setPowerCalls++; lastSetPowerArg = volt; }
 
 @REDUCE_VOLTS_BODY@
 

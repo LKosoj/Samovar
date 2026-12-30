@@ -9,6 +9,19 @@ static inline void commit_kvic_power_response(const PowerRegulatorTelemetry& par
   mark_power_regulator_online();
 }
 
+static inline void check_kvic_response_streak(NumericParseResult result) {
+  // При запуске КВИК первые 20 секунд принимаем данные, но не копим ошибки ответа.
+  portENTER_CRITICAL(&emergencyStopMux);
+  if (result.ok() || !SamSetup.CheckPower || (uint32_t)(millis() - kvicStartedMs) < 20000UL) {
+    kvicErrors = 0;
+  } else if (kvicErrors < 3) {
+    ++kvicErrors;
+  }
+  const bool warn = kvicErrors == 3;
+  portEXIT_CRITICAL(&emergencyStopMux);
+  if (warn) report_power_response_error("KVIC", result);
+}
+
 void triggerPowerStatus(void *parameter) {
   static String buffer;
   const uint16_t MAX_BUFFER_SIZE = 50; // Ограничение размера буфера (5 пакетов по 9 символов + запас)
@@ -40,26 +53,26 @@ void triggerPowerStatus(void *parameter) {
             }
         }
 
-        // Проверяем пакеты от последнего к первому
+        // Ошибки считаем по порядку. Парсер меняет parsed только при успехе,
+        // поэтому в конце применяем один раз последний исправный ответ.
+        PowerRegulatorTelemetry parsed = {};
         bool packetFound = false;
-        for (int i = crCount - 1; i >= 0 && !packetFound; i--) {
+        for (int i = 0; i < crCount; i++) {
             int crPos = crPositions[i];
             // Проверяем, что перед \r есть минимум 8 символов
             if (crPos >= 8) {
                 // Берем 8 символов перед \r (формат T1234567)
                 String data = buffer.substring(crPos - 8, crPos);
 
-                PowerRegulatorTelemetry parsed = {};
                 NumericParseResult result = parse_kvic_power_response(data.c_str(), parsed);
+                check_kvic_response_streak(result);
                 if (result.ok()) {
-                    commit_kvic_power_response(parsed);
                     packetFound = true;
                     POWER_DEBUG_LOG(Serial.println("KVIC: " + data));
-                } else {
-                    report_power_response_error("KVIC", result);
                 }
             }
         }
+        if (packetFound) commit_kvic_power_response(parsed);
     }
     // Если давно не было ответа от регулятора — считаем его оффлайн.
     // Таймаут с запасом, т.к. запросы идут пачкой и с задержками.

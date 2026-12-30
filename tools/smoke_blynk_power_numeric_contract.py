@@ -135,11 +135,19 @@ kvic_body = function_body(kvic_src, trigger_signature)
 sem_body = function_body(sem_src, trigger_signature)
 
 require_ordered_tokens(
+    "KVIC startup delay",
+    function_body(power, "inline ActuatorCommandResult set_power(bool On, bool enqueueResetCommand)"),
+    ["if (started)", "last_reg_online = millis();", "kvicStartedMs = last_reg_online;", "kvicErrors = 0;"],
+    errors,
+)
+require_ordered_tokens(
     "KVIC response transaction",
     kvic_body,
     [
         "PowerRegulatorTelemetry parsed = {};",
+        "for (int i = 0; i < crCount; i++)",
         "parse_kvic_power_response(data.c_str(), parsed)",
+        "check_kvic_response_streak(result);",
         "if (result.ok())",
         "commit_kvic_power_response(parsed);",
     ],

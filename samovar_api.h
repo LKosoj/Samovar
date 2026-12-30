@@ -207,7 +207,8 @@ inline void mode_request_heating_start(int16_t activeStatus);
 // (см. mode_registry.h::mode_alarm_beer) - нужна форвард-декларация здесь же,
 // рядом с остальными mode_*, чтобы порядок включения не ломал компиляцию.
 inline void mode_request_water_flow_emergency_if_needed();
-inline ActuatorCommandResult set_current_power(float Volt, uint64_t* generation = nullptr);
+inline ActuatorCommandResult set_current_power(float Volt, uint64_t* generation = nullptr,
+                                               UiControlSource source = UI_CONTROL_SOURCE_OPERATION);
 inline ActuatorCommandResult current_power_command_status(uint64_t generation);
 // [T14] Определена в power_regulator.h; нужна форвард-декларация здесь -
 // runtime_helpers.h/alarm.h (подключаются раньше power_regulator.h) флорят

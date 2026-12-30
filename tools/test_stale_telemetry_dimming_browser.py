@@ -223,11 +223,11 @@ BROWSER_TEST = r'''async page => {
     throw new Error('second disconnect must sound again and enable mute');
   }
   const repeats = await page.locator('#messages > div').filter({hasText:'Ошибка обновления интерфейса'}).allTextContents();
-  if (repeats.length !== 1 || !/×[2-9]/.test(repeats[0])) {
+  if (repeats.length !== 1 || !(Number(repeats[0].match(/×(\d+)/)?.[1]) >= 2)) {
     throw new Error('Expected one counted update error, got ' + JSON.stringify(repeats));
   }
   const age = await page.locator('#telemetryAge').textContent();
-  if (!(parseInt(age.match(/\d+/)?.[0], 10) >= 6)) throw new Error('Incorrect age of stale data: ' + age);
+  if (!(parseInt(age.match(/\d+/)?.[0], 10) >= 20)) throw new Error('Incorrect age of stale data: ' + age);
   if (!(await page.evaluate(() => document.body.inert && document.getElementById('power').value === 'Включить нагрев'))) {
     throw new Error('Invalid responses changed the last confirmed state or left controls active');
   }

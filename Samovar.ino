@@ -4063,7 +4063,7 @@ static void tick_apply_pending_voltage() {
     if (nbk_manual_control_locked()) {
       SendMsg(TR(MAIN_NBK_MANUAL_UNAVAILABLE, "Ручное управление недоступно на Оптимизации и в Работе НБК."), WARNING_MSG);
     } else {
-      set_current_power(voltage);
+      set_current_power(voltage, nullptr, UI_CONTROL_SOURCE_MANUAL);
     }
   }
 #endif
@@ -4737,8 +4737,12 @@ static void ui_add_heater_control(UiStateDescriptor& value) {
 #else
   const uint8_t unit = UI_UNIT_V;
 #endif
-  ui_add_control(value, UI_CONTROL_HEATER, true, target_power_volt,
-                 true, current_power_volt, unit, UI_CONTROL_SOURCE_UNKNOWN);
+  portENTER_CRITICAL(&emergencyStopMux);
+  const UiControlSource source = uiHeaterControlSource;
+  const float target = target_power_volt;
+  portEXIT_CRITICAL(&emergencyStopMux);
+  ui_add_control(value, UI_CONTROL_HEATER, true, target,
+                 true, current_power_volt, unit, source);
 #else
   ui_add_control(value, UI_CONTROL_HEATER, true, heater_state ? 1.0f : 0.0f,
                  true, heater_state ? 1.0f : 0.0f, UI_UNIT_BOOL,

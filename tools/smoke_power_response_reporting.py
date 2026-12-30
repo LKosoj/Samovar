@@ -37,12 +37,14 @@ class String {
 };
 
 enum NumericParseError : uint8_t {
+  NUMERIC_PARSE_OK = 0,
   NUMERIC_PARSE_EMPTY = 1,
   NUMERIC_PARSE_INVALID_FORMAT = 2,
 };
 
 struct NumericParseResult {
   NumericParseError error;
+  bool ok() const { return error == NUMERIC_PARSE_OK; }
 };
 
 struct SetupState {
@@ -70,6 +72,14 @@ static inline void report_power_response_error(
     const char* responseName,
     NumericParseResult result) {
 @BODY@
+}
+
+#define portENTER_CRITICAL(mux) ((void)0)
+#define portEXIT_CRITICAL(mux) ((void)0)
+static uint32_t kvicStartedMs = 0;
+static uint8_t kvicErrors = 0;
+static inline void check_kvic_response_streak(NumericParseResult result) {
+@STREAK@
 }
 
 static int failures = 0;
@@ -103,6 +113,32 @@ int main() {
             sentMessages[1] == "Invalid power response SEM +SS?: invalid_format",
         "CheckPower=true did not emit SEM warning");
 
+  nowMs += 6000;
+  const NumericParseResult bad{NUMERIC_PARSE_INVALID_FORMAT};
+  kvicStartedMs = nowMs;
+  nowMs += 19999;
+  for (int i = 0; i < 5; ++i) check_kvic_response_streak(bad);
+  check(sentMessages.size() == 2 && kvicErrors == 0, "KVIC errors counted during startup");
+  ++nowMs;
+  check_kvic_response_streak(bad);
+  check_kvic_response_streak(bad);
+  check(sentMessages.size() == 2 && kvicErrors == 2, "KVIC checks must start at 20 seconds");
+  check_kvic_response_streak({NUMERIC_PARSE_OK});
+  check_kvic_response_streak(bad);
+  check_kvic_response_streak(bad);
+  check(sentMessages.size() == 2, "valid KVIC packet did not reset streak");
+  check_kvic_response_streak(bad);
+  check(sentMessages.size() == 3 && sentMessages.back() == "Invalid power response KVIC: invalid_format",
+        "third KVIC error did not trigger warning");
+  check_kvic_response_streak(bad);
+  check(sentMessages.size() == 3, "KVIC rate limit lost");
+  kvicStartedMs = UINT32_MAX - 10000;
+  nowMs = kvicStartedMs + 19999;
+  check_kvic_response_streak(bad);
+  check(kvicErrors == 0, "KVIC startup delay lost across millis rollover");
+  ++nowMs;
+  check_kvic_response_streak(bad);
+  check(kvicErrors == 1, "KVIC startup delay did not expire after rollover");
   if (failures != 0) return 1;
   std::cout << "power response reporting checks passed\n";
   return 0;
@@ -111,7 +147,9 @@ int main() {
 
 
 def build_harness(body: str) -> str:
-    return HARNESS_TEMPLATE.replace("@BODY@", body)
+    kvic = (ROOT / "power_regulator_kvic.h").read_text(encoding="utf-8")
+    streak = extract_function_body(kvic, "static inline void check_kvic_response_streak(")
+    return HARNESS_TEMPLATE.replace("@BODY@", body).replace("@STREAK@", streak)
 
 
 def compile_and_run(harness: str, label: str) -> subprocess.CompletedProcess[str]:
