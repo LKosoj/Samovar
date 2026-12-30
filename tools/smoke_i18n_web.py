@@ -545,14 +545,26 @@ def check_unknown_and_binary() -> None:
         eq("неизвестное расширение: ничего не создано", (env.target.exists(), env.i18n.exists()), (False, False))
         (env.source / "data.bin").unlink()
         env.put("movie.mp3", b"ID3")
+        # служебные файлы файловых менеджеров ОС пропускаются явно
+        env.put(".DS_Store", b"\x00\x01")
+        env.put("._page.htm", b"\x00\x01")
+        env.put("Thumbs.db", b"\x00\x01")
+        env.put("desktop.ini", b"[.ShellClassInfo]")
         env.dictionary("en", BASIC_EN)
         code, _, _ = env.run()
         eq("бинарные: код", code, 0)
         names = sorted(p.name for p in env.i18n.iterdir())
-        for banned in ("logo.png", "logo.en.png", "movie.mp3", "movie.en.mp3", "version.txt", "version.en.txt"):
+        for banned in (
+            "logo.png", "logo.en.png", "movie.mp3", "movie.en.mp3", "version.txt", "version.en.txt",
+            ".DS_Store", "._page.htm", "._page.en.htm", "Thumbs.db", "desktop.ini",
+        ):
             if banned in names:
                 fail(f"в data_i18n/ попал {banned}")
         eq("бинарные в data/", (env.target / "movie.mp3").read_bytes(), b"ID3")
+        built = sorted(p.name for p in env.target.iterdir())
+        for banned in (".DS_Store", "._page.htm", "Thumbs.db", "desktop.ini"):
+            if banned in built:
+                fail(f"в data/ попал служебный файл ОС {banned}")
 
 
 def check_permissions() -> None:

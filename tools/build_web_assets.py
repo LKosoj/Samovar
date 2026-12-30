@@ -53,6 +53,20 @@ INCLUDE_RE = re.compile(rb"<!--#include\s+([A-Za-z0-9_.-]+)\s*-->")
 # Метка против устаревшего app.js в кэше браузера: в data_raw стоит "app.js?v=build",
 # при сборке туда подставляется версия из version.txt - вручную поднимать не нужно.
 APP_JS_VERSION_RE = re.compile(rb"app\.js\?v=[\w.\-]+")
+# Служебные файлы файловых менеджеров ОС: Finder (.DS_Store), Windows (Thumbs.db,
+# desktop.ini), AppleDouble (._имя). Это не исходники интерфейса - сборка их
+# пропускает, иначе они падают на неизвестном расширении.
+OS_METADATA_NAMES = frozenset({".DS_Store", ".LSOverride", "Thumbs.db", "desktop.ini"})
+OS_METADATA_PREFIXES = ("._",)
+
+
+def is_os_metadata(name: str) -> bool:
+    return name in OS_METADATA_NAMES or name.startswith(OS_METADATA_PREFIXES)
+
+
+def source_files() -> list[Path]:
+    """Файлы data_raw/ для сборки, без служебных файлов ОС, в порядке имён."""
+    return sorted(p for p in SOURCE.iterdir() if p.is_file() and not is_os_metadata(p.name))
 
 
 def check_no_placeholders(name: str, data: bytes) -> str | None:
@@ -105,9 +119,7 @@ def load_sources() -> tuple[dict[str, bytes], list[str]]:
     """Файлы data_raw/ после разворачивания include, в порядке имён."""
     errors: list[str] = []
     sources: dict[str, bytes] = {}
-    for source in sorted(SOURCE.iterdir()):
-        if not source.is_file():
-            continue
+    for source in source_files():
         data = source.read_bytes()
         try:
             data = resolve_includes(source.name, data, partials_dir=PARTIALS_DIR)
@@ -127,7 +139,7 @@ def load_sources() -> tuple[dict[str, bytes], list[str]]:
     version = sources.get("version.txt", b"")
     for name, data in sources.items():
         sources[name] = stamp_app_version(name, data, version)
-    missing = sorted(set(COMPRESS) - {p.name for p in SOURCE.iterdir()})
+    missing = sorted(set(COMPRESS) - {p.name for p in source_files()})
     if missing:
         errors.append(f"в data_raw/ нет файлов из COMPRESS: {', '.join(missing)}")
     return sources, errors

@@ -25,6 +25,7 @@ from build_web_assets import (
     check_no_placeholders,
     render,
     resolve_includes,
+    source_files,
     stamp_app_version,
 )
 
@@ -76,7 +77,7 @@ def main() -> int:
         print(f" - нет каталога {SOURCE.name}/ - источник обязан существовать")
         return 1
 
-    sources = {p.name for p in SOURCE.iterdir() if p.is_file()}
+    sources = {p.name for p in source_files()}
     version = (SOURCE / "version.txt").read_bytes() if "version.txt" in sources else b""
     built = {p.name for p in TARGET.iterdir() if p.is_file()}
 
