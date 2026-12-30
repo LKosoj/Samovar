@@ -231,14 +231,12 @@ void menu_softUpdate() {
   if (lcdLock) main_menu1.softUpdate();
 }
 
-void menu_previous_screen() {
-  LcdLockGuard lcdLock;
-  if (lcdLock) main_menu1.previous_screen();
-}
-
-void menu_next_screen() {
-  LcdLockGuard lcdLock;
-  if (lcdLock) main_menu1.next_screen();
+static bool menu_scroll(int direction) {
+  LcdLockGuard lcdLock(0);
+  if (!lcdLock) return false;
+  if (direction > 0) main_menu1.next_screen();
+  else main_menu1.previous_screen();
+  return true;
 }
 
 void menu_switch_focus() {
@@ -758,7 +756,13 @@ void setupMenu() {
 }
 
 void encoder_getvalue() {
-
+  // Пока шина занята, сохраняем переход и не забираем следующий поворот из очереди.
+  static int pendingScroll = 0;
+  if (pendingScroll) {
+    if (menu_scroll(pendingScroll)) pendingScroll = 0;
+    return;
+  }
+  tick_encoder_turns();
   bool updscreen = true;
 
   // Check all the buttons
@@ -771,7 +775,7 @@ void encoder_getvalue() {
     }
     if (!main_menu1.is_callable(1)) {
       updscreen = false;
-      menu_next_screen();
+      if (!menu_scroll(1)) pendingScroll = 1;
     } else {
       updscreen = false;
       main_menu1.call_function(1);
@@ -786,7 +790,7 @@ void encoder_getvalue() {
     }
     if (!main_menu1.is_callable(2)) {
       updscreen = false;
-      menu_previous_screen();
+      if (!menu_scroll(-1)) pendingScroll = -1;
     } else {
       updscreen = false;
       main_menu1.call_function(2);

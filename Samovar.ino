@@ -4618,7 +4618,6 @@ void loop() {
   publish_ui_state_from_loop();
 
   // Обработка энкодера
-  tick_encoder_turns();
   encoder_getvalue();
 
 #ifdef USE_HEAD_LEVEL_SENSOR
