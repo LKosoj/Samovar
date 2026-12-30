@@ -111,6 +111,20 @@ int main() {
   }
   check_close(remaining, 4.0f, "достижение температуры ожидается раньше таймера");
 
+  // Три пятиминутки по 0.20, 0.15 и 0.10 °C/мин. Линейная оценка около 32 мин.
+  timePredictor = {};
+  SamSetup.DistTimeF = 0;
+  float temp = 91.75f;
+  for (int i = 0; i <= 30; ++i) {
+    if (i) temp += i <= 10 ? 0.10f : i <= 20 ? 0.075f : 0.05f;
+    calculate_dist_process_remaining(temp, 98, 120000UL + i * 30000UL, remaining);
+  }
+  check(remaining > 36 && remaining < 41, "устойчивое замедление должно плавно удлинять прогноз");
+  timePredictor = {};
+  for (int i = 0; i <= 30; ++i)
+    calculate_dist_process_remaining(91 + i * 0.1f, 98, 120000UL + i * 30000UL, remaining);
+  check_close(remaining, 20, "равномерный рост не требует поправки");
+
   if (failures != 0) return 1;
   std::cout << "distillation process predictor checks passed\n";
   return 0;
@@ -181,6 +195,11 @@ static String operator+(const String& left, const char* right) {
 static String lastStopMessage("");
 static void stop_process(const String& message) { lastStopMessage = message; }
 
+static int notices = 0;
+enum { NOTIFY_MSG = 1 };
+inline void SendMsg(const String& text, int level) {
+  if (level == NOTIFY_MSG && !text.text().empty()) ++notices;
+}
 @PROCESS_HELPER@
 @UPDATE@
 @FINISH@
@@ -264,6 +283,28 @@ int main() {
         "slow T-row: медленный нагрев (0.03 C/мин с начала строки) должен дать доступный прогноз");
   check_close(timePredictor.remainingTime, 598.0f,
         "slow T-row: остаток обязан считаться по средней скорости с начала строки, а не по короткому 30-секундному окну");
+
+  // Уведомление работает и при выключенном таймере завершения.
+  timePredictor = {};
+  timePredictor.baselineValid = true;
+  ProgramLen = 0;
+  SamSetup = {99.9f, 0};
+  auto sample = [](float temp) {
+    fakeMillis += 30000UL;
+    TankSensor.avgTemp = temp;
+    updateTimePredictor();
+  };
+  for (int i = 0; i < 16; ++i) sample(98.4f);
+  for (int i = 0; i < 12; ++i) sample(99.75f);
+  check(notices == 0, "ранняя полка или недостаточно данных для уведомления");
+  TankSensor.ErrCount = 1;
+  sample(99.75f);
+  TankSensor.ErrCount = 0;
+  sample(99.75f);
+  check(notices == 0, "пропуск показания нельзя принять за стабильное кипение");
+  for (int i = 0; i < 30; ++i) sample(99.75f + (i % 2) * 0.0625f);
+  check(notices == 1 && sessionTimerValid && startval == 7 && lastStopMessage.text().empty(),
+        "нужно одно уведомление без остановки процесса");
 
   const unsigned long finishBeforeWrap = std::numeric_limits<unsigned long>::max() - 120000UL;
   sessionTimerValid = true;
@@ -394,7 +435,7 @@ def main() -> int:
             return result.returncode
 
         mutant = harness.replace(
-            "remainingMinutes = distance / rate;",
+            "remainingMinutes = toTarget;",
             "remainingMinutes = distance;",
             1,
         )

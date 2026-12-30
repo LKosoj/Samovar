@@ -190,6 +190,7 @@
 #define LANG_BK_RUN_FINISHED_DOT "醪塔运行已结束."
 #define LANG_BK_RUN_FINISHED "醪塔运行已结束"
 // distiller.h
+#define LANG_DIST_CHECK_OUTPUT "釜中酒精可能即将耗尽，请检查馏出液酒精度。"
 #define LANG_DIST_NO_ALCOHOL_LEFT "釜中已无酒精"
 #define LANG_DIST_ABV_UNAVAILABLE "酒精度不可用: 百分比行继续"
 #define LANG_DIST_MODE_NAME "蒸馏"

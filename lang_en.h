@@ -190,6 +190,7 @@
 #define LANG_BK_RUN_FINISHED_DOT "BC run finished."
 #define LANG_BK_RUN_FINISHED "BC run finished"
 // distiller.h
+#define LANG_DIST_CHECK_OUTPUT "Alcohol in the boiler may be running low. Check the distillate strength."
 #define LANG_DIST_NO_ALCOHOL_LEFT "No alcohol left in the boiler"
 #define LANG_DIST_ABV_UNAVAILABLE "ABV unavailable: percent line continues"
 #define LANG_DIST_MODE_NAME "Distillation"

@@ -190,6 +190,7 @@
 #define LANG_BK_RUN_FINISHED_DOT "MK-Arbeit beendet."
 #define LANG_BK_RUN_FINISHED "Arbeit der Maischekolonne beendet"
 // distiller.h
+#define LANG_DIST_CHECK_OUTPUT "Wenig Alkohol im Kessel vermutet. Destillatstärke prüfen."
 #define LANG_DIST_NO_ALCOHOL_LEFT "Kein Alkohol mehr im Kessel"
 #define LANG_DIST_ABV_UNAVAILABLE "Alkoholgehalt nicht verfügbar: Prozentzeile läuft weiter"
 #define LANG_DIST_MODE_NAME "Destillation"

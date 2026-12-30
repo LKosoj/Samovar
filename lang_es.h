@@ -190,6 +190,7 @@
 #define LANG_BK_RUN_FINISHED_DOT "Trabajo CM terminado."
 #define LANG_BK_RUN_FINISHED "Trabajo de la columna de mosto terminado"
 // distiller.h
+#define LANG_DIST_CHECK_OUTPUT "Puede quedar poco alcohol en la caldera. Compruebe la graduación del destilado."
 #define LANG_DIST_NO_ALCOHOL_LEFT "No queda alcohol en el calderín"
 #define LANG_DIST_ABV_UNAVAILABLE "Graduación no disponible: la línea por porcentaje continúa"
 #define LANG_DIST_MODE_NAME "Destilación"

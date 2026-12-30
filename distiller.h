@@ -29,6 +29,7 @@ struct TimePredictor {
     bool baselineValid;                 ///< Крепость и температура захвачены после кипения
     bool rowPredictionAvailable;
     bool processPredictionAvailable;
+    bool lowAlcoholNotified;
 };
 
 TimePredictor timePredictor = {};
@@ -406,6 +407,7 @@ void resetTimePredictor() {
     timePredictor.initialSteamAlcohol =
         boil_started ? get_steam_alcohol(TankSensor.avgTemp) : -1.0f;
     timePredictor.initialTemp = TankSensor.avgTemp;
+    timePredictor.lowAlcoholNotified = false;
     timePredictor.sampleCount = 0;
     timePredictor.nextSample = 0;
     timePredictor.lastUpdateTime = now;
@@ -447,13 +449,14 @@ inline bool calculate_dist_process_remaining(
 
     // Из трёх соседних показаний отбрасываем наибольшее и наименьшее.
     // Скорость считаем по изменениям температуры с учётом времени измерений.
-    auto trend = [&](unsigned long window, float& estimate) {
+    auto trend = [&](unsigned long from, unsigned long to, float& estimate) {
         float sumX = 0, sumY = 0, sumXX = 0, sumXY = 0;
         uint8_t n = 0;
         for (int i = 1; i < p.sampleCount - 1; ++i) {
             const int idx = (p.nextSample + size - 1 - i) % size;
             const unsigned long age = now - p.sampleTime[idx];
-            if (age > window) break;
+            if (age < from) continue;
+            if (age > to) break;
             const float a = p.sampleTemp[(idx + size - 1) % size];
             const float b = p.sampleTemp[(idx + 1) % size];
             const float median = fmaxf(fminf(a, b), fminf(p.sampleTemp[idx], fmaxf(a, b)));
@@ -465,19 +468,36 @@ inline bool calculate_dist_process_remaining(
             sumXY += x * y;
             ++n;
         }
+        if (n < 5) return 0.0f;
         const float slope = (n * sumXY - sumX * sumY) / (n * sumXX - sumX * sumX);
         estimate = currentTemp - (sumY - slope * sumX) / n;
         return slope;
     };
     float estimate = currentTemp;
-    float rate = trend(900000UL, estimate);
-    const float recent = trend(360000UL, estimate);
+    float rate = trend(0, 900000UL, estimate);
+    const float recent = trend(0, 360000UL, estimate);
     // Учитываем замедление, когда рост за 6 минут превышает два шага DS18B20.
     constexpr float twoSteps = 0.125f;
     if (recent * 6.0f > twoSteps && recent < rate) rate = (rate + recent) * 0.5f;
     // Одиночное отклонение от линии роста не должно резко менять остаток.
     const float distance = targetTemp - (fabsf(currentTemp - estimate) > twoSteps ? estimate : currentTemp);
     const bool rising = recent > 0 && rate > MIN_TEMP_RATE && distance > 0;
+    float toTarget = rising ? distance / rate : 0.0f;
+    if (rising && p.sampleCount == size) {
+        // Три пятиминутки должны показать последовательное замедление.
+        // Разница скоростей должна дать хотя бы два шага датчика за 5 минут.
+        float unused;
+        const float first = trend(600000UL, 900000UL, unused);
+        const float middle = trend(300000UL, 600000UL, unused);
+        const float last = trend(0, 300000UL, unused);
+        if (first > middle && middle > last && last > MIN_TEMP_RATE &&
+            (first - last) * 5.0f > twoSteps) {
+            // При экспоненциальном спаде скорости первая поправка ко времени
+            // равна k*t²/2. Ограничиваем её четвертью линейного прогноза.
+            const float k = logf(first / last) / 10.0f;
+            toTarget *= 1.0f + fminf(0.25f, k * toTarget * 0.5f);
+        }
+    }
     if (currentTemp > 90 && SamSetup.DistTimeF > 0) {
         const float stable = (now - d_s_time_min) / 60000.0f;
         const float left = SamSetup.DistTimeF - stable;
@@ -485,7 +505,7 @@ inline bool calculate_dist_process_remaining(
         // Допуск в два шага относится только к прогнозу. Сам таймер сбрасывает
         // dist_plateau_finish_due() при отклонении более чем на 0.1 °C.
         const bool plateau = stable >= 6.0f && fabsf(recent) * 6.0f <= twoSteps;
-        const bool timerFirst = !rising || distance > rate * left;
+        const bool timerFirst = !rising || toTarget > left;
         if (left >= 0 && timerFirst && (plateau || (change < distance &&
             fabsf(estimate - d_s_temp_finish + change) <= 0.1f))) {
             remainingMinutes = left;
@@ -493,7 +513,7 @@ inline bool calculate_dist_process_remaining(
         }
     }
     if (!rising) return false;
-    remainingMinutes = distance / rate;
+    remainingMinutes = toTarget;
     return true;
 }
 
@@ -617,6 +637,25 @@ void updateTimePredictor() {
         timePredictor.processRemainingTime = 0.0f;
         timePredictor.processPredictionAvailable = false;
         distProcessPredictionReason = DIST_PREDICTION_COLLECTING;
+    }
+
+    // Отдельно от остановки: при малой расчётной крепости предлагаем проверить отбор.
+    // 13 измерений с шагом 30 с, без пропущенных опросов и с разбросом до 0.1 °C.
+    TimePredictor& p = timePredictor;
+    if (!p.lowAlcoholNotified && TankSensor.ErrCount == 0 && currentTemp >= 99.5f &&
+        alcohol_estimate_valid(currentAlcohol) && currentAlcohol <= 0.6f && p.sampleCount >= 13) {
+        float low = currentTemp, high = currentTemp;
+        const int size = TimePredictor::SAMPLE_COUNT;
+        for (int i = 1; i < 13; ++i) {
+            const float temp = p.sampleTemp[(p.nextSample + size - 1 - i) % size];
+            low = fminf(low, temp);
+            high = fmaxf(high, temp);
+        }
+        const unsigned long span = currentTime - p.sampleTime[(p.nextSample + size - 13) % size];
+        if (span >= 360000UL && span < 390000UL && high - low <= 0.1f) {
+            p.lowAlcoholNotified = true;
+            SendMsg(TR(DIST_CHECK_OUTPUT, "Спирт в кубе, вероятно, заканчивается. Проверьте крепость отбора."), NOTIFY_MSG);
+        }
     }
 
     if (timePredictor.processPredictionAvailable) {

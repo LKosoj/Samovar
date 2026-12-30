@@ -3415,6 +3415,35 @@ static void setup_connect_wifi_and_notify() {
 // (см. AsyncTCP.h) - реальный контроль остаётся только за idle-задачей ядра 0.
 constexpr uint32_t LOOP_WDT_TIMEOUT_S = 10;
 
+static QueueHandle_t encoderQueue;
+static constexpr int ENCODER_QUEUE_LENGTH = 128;
+static uint8_t encoderPins;
+
+// Пока меню занято дисплеем, сохраняем переходы контактов вместе с состоянием кнопки.
+static void IRAM_ATTR encoderEdge() {
+  uint8_t pins = digitalRead(ENC_CLK) | (digitalRead(ENC_DT) << 1) | (!digitalRead(ENC_SW) << 2);
+  xQueueSendFromISR(encoderQueue, &pins, nullptr);
+}
+
+static void setup_encoder_interrupts() {
+  static StaticQueue_t queue;
+  static uint8_t edges[ENCODER_QUEUE_LENGTH];
+  encoderQueue = xQueueCreateStatic(sizeof(edges), sizeof(uint8_t), edges, &queue);
+  encoderPins = digitalRead(ENC_CLK) | (digitalRead(ENC_DT) << 1);
+  attachInterrupt(ENC_CLK, encoderEdge, CHANGE);
+  attachInterrupt(ENC_DT, encoderEdge, CHANGE);
+}
+
+static void tick_encoder_turns() {
+  // GyverEncoder хранит только один поворот. Сразу отдаём его меню.
+  for (int i = 0; i < ENCODER_QUEUE_LENGTH && xQueueReceive(encoderQueue, &encoderPins, 0); ++i) {
+    encoder.tick(encoderPins & 1, encoderPins & 2, encoderPins & 4);
+    if (encoder.isTurn()) return;
+  }
+  // При неподвижной ручке продолжаем опрашивать кнопку.
+  encoder.tick(encoderPins & 1, encoderPins & 2, !digitalRead(ENC_SW));
+}
+
 void setup() {
   // Уровни реле должны стать безопасными раньше всего остального: RELE_CHANNEL2 на
   // некоторых платах сидит на strapping-выводе (см. Samovar_pin.h), который при сбросе
@@ -3676,6 +3705,7 @@ void setup() {
 
   session_checkpoint_report_pending();
   state_snapshot_report_pending();
+  setup_encoder_interrupts();
 
   // [T30] Сторож основного loop() - строго в САМОМ КОНЦЕ setup(), а не в начале: до этой
   // строки setup() ещё выполняет разовую инициализацию (WiFi, задачи, NVS, OTA-колбэки),
@@ -4588,7 +4618,7 @@ void loop() {
   publish_ui_state_from_loop();
 
   // Обработка энкодера
-  encoder.tick();
+  tick_encoder_turns();
   encoder_getvalue();
 
 #ifdef USE_HEAD_LEVEL_SENSOR

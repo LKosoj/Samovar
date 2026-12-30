@@ -110,6 +110,8 @@ static float max(float a, float b) {{ return a > b ? a : b; }}
 static bool alcohol_estimate_valid(float value) {{ return value >= 0 && value <= 100; }}
 static float get_alcohol(float t) {{ return t == 39 ? -1 : t; }}
 static float get_steam_alcohol(float t) {{ return t == 39 ? -1 : t + 10; }}
+enum {{ NOTIFY_MSG = 1 }};
+static void SendMsg(const char* text, int) {{ std::cerr << text; }}
 static bool calculate_dist_process_remaining(float currentTemp, float targetTemp, unsigned long now, float& remainingMinutes) {{{process}}}
 void updateTimePredictor() {{{predictor}}}
 static int failures = 0;

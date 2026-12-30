@@ -190,6 +190,7 @@
 #define LANG_BK_RUN_FINISHED_DOT "Travail CM terminé."
 #define LANG_BK_RUN_FINISHED "Travail de la colonne à moût terminé"
 // distiller.h
+#define LANG_DIST_CHECK_OUTPUT "Il reste probablement peu d’alcool. Vérifiez le degré du distillat."
 #define LANG_DIST_NO_ALCOHOL_LEFT "Plus d’alcool dans le bouilleur"
 #define LANG_DIST_ABV_UNAVAILABLE "Degré indisponible : la ligne en pourcentage continue"
 #define LANG_DIST_MODE_NAME "Distillation"
