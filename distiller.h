@@ -19,7 +19,7 @@ struct TimePredictor {
     float predictedTotalTime;          ///< Прогнозируемое общее время (мин)
     float remainingTime;               ///< Оставшееся время (мин)
     float initialSteamAlcohol;         ///< Начальная крепость пара (для строк 'P'/'R')
-    static constexpr uint8_t SAMPLE_COUNT = 13; // 6 минут с шагом 30 с
+    static constexpr uint8_t SAMPLE_COUNT = 31; // 15 минут с шагом 30 с
     unsigned long sampleTime[SAMPLE_COUNT];
     float sampleTemp[SAMPLE_COUNT];
     uint8_t sampleCount;
@@ -427,49 +427,73 @@ inline bool calculate_dist_process_remaining(
     float targetTemp,
     unsigned long now,
     float& remainingMinutes) {
-    const float delta = targetTemp - currentTemp;
-    if (delta <= 0.0f) {
+    if (currentTemp >= targetTemp) {
         remainingMinutes = 0.0f;
         return true;
     }
     // Первые две минуты после закипания ещё заметен разгон куба.
     TimePredictor& p = timePredictor;
     if (now - p.processStartTime < 120000UL) return false;
+    const uint8_t size = TimePredictor::SAMPLE_COUNT;
+    if (p.sampleCount && now - p.sampleTime[(p.nextSample + size - 1) % size] > 360000UL)
+        p.sampleCount = 0;
     p.sampleTime[p.nextSample] = now;
     p.sampleTemp[p.nextSample] = currentTemp;
-    p.nextSample = (p.nextSample + 1) % TimePredictor::SAMPLE_COUNT;
-    if (p.sampleCount < TimePredictor::SAMPLE_COUNT) ++p.sampleCount;
+    p.nextSample = (p.nextSample + 1) % size;
+    if (p.sampleCount < size) ++p.sampleCount;
+    // Нужно хотя бы семь свежих измерений (три минуты при обычном опросе).
+    if (p.sampleCount < 7 || now - p.sampleTime[(p.nextSample + size - 7) % size] > 360000UL)
+        return false;
 
-    // Наклон прямой по последним измерениям. Считаем от текущей точки,
-    // чтобы не терять точность и учитывать реальные интервалы между замерами.
-    float sumX = 0, sumY = 0, sumXX = 0, sumXY = 0;
-    uint8_t n = 0;
-    for (uint8_t i = 0; i < p.sampleCount; ++i) {
-        const unsigned long age = now - p.sampleTime[i];
-        if (age > 360000UL) continue;
-        const float x = age / 60000.0f;
-        const float y = currentTemp - p.sampleTemp[i];
-        sumX += x;
-        sumY += y;
-        sumXX += x * x;
-        sumXY += x * y;
-        ++n;
-    }
-    if (n < 7) return false; // минимум три минуты наблюдений
-    const float rate = (n * sumXY - sumX * sumY) / (n * sumXX - sumX * sumX);
-    // Таймер завершения сбросится при выходе за ±0.1 °C от d_s_temp_finish.
-    // Учитываем его, только если по текущему тренду он успеет сработать раньше.
+    // Из трёх соседних показаний отбрасываем наибольшее и наименьшее.
+    // Скорость считаем по изменениям температуры с учётом времени измерений.
+    auto trend = [&](unsigned long window, float& estimate) {
+        float sumX = 0, sumY = 0, sumXX = 0, sumXY = 0;
+        uint8_t n = 0;
+        for (int i = 1; i < p.sampleCount - 1; ++i) {
+            const int idx = (p.nextSample + size - 1 - i) % size;
+            const unsigned long age = now - p.sampleTime[idx];
+            if (age > window) break;
+            const float a = p.sampleTemp[(idx + size - 1) % size];
+            const float b = p.sampleTemp[(idx + 1) % size];
+            const float median = fmaxf(fminf(a, b), fminf(p.sampleTemp[idx], fmaxf(a, b)));
+            const float x = age / 60000.0f;
+            const float y = currentTemp - median;
+            sumX += x;
+            sumY += y;
+            sumXX += x * x;
+            sumXY += x * y;
+            ++n;
+        }
+        const float slope = (n * sumXY - sumX * sumY) / (n * sumXX - sumX * sumX);
+        estimate = currentTemp - (sumY - slope * sumX) / n;
+        return slope;
+    };
+    float estimate = currentTemp;
+    float rate = trend(900000UL, estimate);
+    const float recent = trend(360000UL, estimate);
+    // Учитываем замедление, когда рост за 6 минут превышает два шага DS18B20.
+    constexpr float twoSteps = 0.125f;
+    if (recent * 6.0f > twoSteps && recent < rate) rate = (rate + recent) * 0.5f;
+    // Одиночное отклонение от линии роста не должно резко менять остаток.
+    const float distance = targetTemp - (fabsf(currentTemp - estimate) > twoSteps ? estimate : currentTemp);
+    const bool rising = recent > 0 && rate > MIN_TEMP_RATE && distance > 0;
     if (currentTemp > 90 && SamSetup.DistTimeF > 0) {
-        const float left = SamSetup.DistTimeF - (now - d_s_time_min) / 60000.0f;
-        const float change = rate * left;
-        if (left >= 0 && change < delta &&
-            fabsf(currentTemp - d_s_temp_finish + change) <= 0.1f) {
+        const float stable = (now - d_s_time_min) / 60000.0f;
+        const float left = SamSetup.DistTimeF - stable;
+        const float change = recent * left;
+        // Допуск в два шага относится только к прогнозу. Сам таймер сбрасывает
+        // dist_plateau_finish_due() при отклонении более чем на 0.1 °C.
+        const bool plateau = stable >= 6.0f && fabsf(recent) * 6.0f <= twoSteps;
+        const bool timerFirst = !rising || distance > rate * left;
+        if (left >= 0 && timerFirst && (plateau || (change < distance &&
+            fabsf(estimate - d_s_temp_finish + change) <= 0.1f))) {
             remainingMinutes = left;
             return true;
         }
     }
-    if (!(rate > MIN_TEMP_RATE)) return false;
-    remainingMinutes = delta / rate;
+    if (!rising) return false;
+    remainingMinutes = distance / rate;
     return true;
 }
 
@@ -580,7 +604,8 @@ void updateTimePredictor() {
     }
 
     float processRemaining = 0.0f;
-    if (calculate_dist_process_remaining(
+    // При сбое чтения avgTemp хранит прошлое значение. Не считаем его новой точкой.
+    if (TankSensor.ErrCount == 0 && calculate_dist_process_remaining(
           currentTemp,
           SamSetup.DistTemp,
           currentTime,

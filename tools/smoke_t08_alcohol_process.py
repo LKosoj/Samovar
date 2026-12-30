@@ -93,7 +93,7 @@ def predictor_harness(source: str) -> str:
 typedef char ProgramType;
 static constexpr ProgramType PROGRAM_TYPE_NONE = 0;
 struct WProgram {{ ProgramType WType; float Speed; }};
-struct Sensor {{ float avgTemp; float StartProgTemp; }} TankSensor;
+struct Sensor {{ float avgTemp; float StartProgTemp; int ErrCount; }} TankSensor;
 struct {{ float DistTemp; int DistTimeF; }} SamSetup = {{90, 0}};
 static unsigned long d_s_time_min = 0;
 static float d_s_temp_finish = 0;

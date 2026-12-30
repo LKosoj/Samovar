@@ -54,7 +54,8 @@ int main() {
     check(calculate_dist_process_remaining(90 + i * 0.05f, 98, 300000UL + i * 30000UL, remaining),
           "прогноз не должен пропадать при замедлении");
   }
-  check_close(remaining, 74.0f, "после замедления прогноз должен забыть быстрый участок");
+  check(remaining > 60.0f && remaining < 74.0f,
+        "при замедлении прогноз учитывает и недавний рост, и предыдущий участок");
   SamSetup.DistTimeF = 0;
   for (int i = 1; i <= 12; ++i)
     calculate_dist_process_remaining(91, 98, 660000UL + i * 30000UL, remaining);
@@ -72,6 +73,43 @@ int main() {
   check(calculate_dist_process_remaining(98, 98, 1530000UL, remaining),
         "достижение DistTemp является валидным завершённым прогнозом");
   check_close(remaining, 0.0f, "на DistTemp остаток должен быть нулём");
+
+  // При неизменном пороге смещение датчика меняет время до срабатывания,
+  // но не скорость роста (0.0625 градуса в минуту).
+  for (float offset : {-0.5f, 0.5f}) {
+    timePredictor = {};
+    for (int i = 0; i <= 30; ++i) {
+      const float noise = i == 22 || i == 30 ? 0.8f : 0.0f;
+      const float temp = 94.0f + offset + i * 0.03125f + noise;
+      const bool ready = calculate_dist_process_remaining(
+          temp, 97.0f, 120000UL + i * 30000UL, remaining);
+      if (i >= 20) check(ready && std::fabs(remaining - (48.0f - offset * 16.0f - i * 0.5f)) < 1.0f,
+                         "одиночный выброс исказил прогноз");
+    }
+  }
+
+  timePredictor = {};
+  SamSetup.DistTimeF = 60;
+  d_s_time_min = 120000UL;
+  d_s_temp_finish = 98.4375f;
+  for (int i = 0; i <= 40; ++i) {
+    // Колебания на один шаг датчика остаются в пределах действующего таймера.
+    float temp = d_s_temp_finish + (i % 7 < 4 ? 0.0625f : 0.0f);
+    bool ready = calculate_dist_process_remaining(temp, 99.9f, d_s_time_min + i * 30000UL, remaining);
+    if (i >= 12) check(ready && std::fabs(remaining - (60.0f - i * 0.5f)) < 0.01f,
+                       "шаг датчика не должен сбивать прогноз стабильного куба");
+  }
+
+  // При медленном росте порог может быть ближе, чем конец таймера.
+  timePredictor = {};
+  d_s_temp_finish = 98.0f;
+  for (int i = 0; i <= 12; ++i) {
+    const bool ready = calculate_dist_process_remaining(98 + i * 0.006f, 98.12f,
+        d_s_time_min + i * 30000UL, remaining);
+    check(ready == (i >= 6),
+          "прогноз медленного роста должен появиться после накопления данных");
+  }
+  check_close(remaining, 4.0f, "достижение температуры ожидается раньше таймера");
 
   if (failures != 0) return 1;
   std::cout << "distillation process predictor checks passed\n";
@@ -97,7 +135,7 @@ static uint8_t ProgramNum = 0;
 static uint8_t ProgramLen = 1;
 static bool program_type_empty(ProgramType value) { return value == PROGRAM_TYPE_NONE; }
 
-struct Sensor { float avgTemp; float StartProgTemp; };
+struct Sensor { float avgTemp; float StartProgTemp; int ErrCount; };
 struct Setup { float DistTemp; int DistTimeF; };
 static unsigned long d_s_time_min = 0;
 static float d_s_temp_finish = 0;
@@ -213,6 +251,13 @@ int main() {
   check(timePredictor.predictedTotalTime > timePredictor.processRemainingTime,
         "session predicted total must include elapsed time across wrap");
 
+  const auto samples = timePredictor.sampleCount;
+  TankSensor.ErrCount = 1;
+  fakeMillis += 30000UL;
+  updateTimePredictor();
+  check(timePredictor.sampleCount == samples && !timePredictor.processPredictionAvailable,
+        "при ошибке датчика нельзя повторно учитывать последнее измерение");
+  TankSensor.ErrCount = 0;
   configure_slow_t_row();
   updateTimePredictor();
   check(timePredictor.rowPredictionAvailable,
@@ -349,8 +394,8 @@ def main() -> int:
             return result.returncode
 
         mutant = harness.replace(
-            "remainingMinutes = delta / rate;",
-            "remainingMinutes = delta;",
+            "remainingMinutes = distance / rate;",
+            "remainingMinutes = distance;",
             1,
         )
         if mutant == harness:
