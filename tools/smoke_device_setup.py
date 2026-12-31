@@ -121,6 +121,7 @@ bool queue_samovar_command(SamovarCommands command) {
   return true;
 }
 bool samovar_command_queue_idle() { return queueIdle; }
+uint16_t web_local_steps_per_ml() { @STEPS_ML@ }
 void handle_device_test(AsyncWebServerRequest* request) {@WEB_COMMAND@}
 
 void check(bool condition, const char* text) {
@@ -295,6 +296,7 @@ def main():
     source = source.replace('@DS_KEEP_SAVED_ADDRESS@', sensor[start:sensor.index(';', start) + 1])
     web = (ROOT / 'WebServer.ino').read_text()
     source = source.replace('@SAVE_ADDRESS@', extract_function_body(web, 'static bool apply_save_ds_addr_arg'))
+    source = source.replace('@STEPS_ML@', extract_function_body(web, 'static uint16_t web_local_steps_per_ml'))
     source = source.replace('@WEB_COMMAND@', extract_braced_block_after(web, 'server.on("/device-test", HTTP_POST')[0])
     header = (ROOT / 'Samovar.h').read_text()
     start = header.index('enum SamovarCommands')

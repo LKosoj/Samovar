@@ -911,7 +911,7 @@ public:
   @param *p_liquidScreen - pointer to the LiquidScreen object
   @returns true on success and false if the screen is not found
   */
-  bool change_screen(LiquidScreen *p_liquidScreen);
+  bool change_screen(LiquidScreen *p_liquidScreen, bool refresh = true);
 
   /// Switches to the specified screen.
   /**
@@ -944,6 +944,9 @@ public:
   @param forward - true for forward, false for backward
   */
   void switch_focus(bool forward = true);
+
+  /// Clear the current selection without redrawing.
+  void clear_focus();
   
   /// Directly select focused line.
   /**
@@ -1032,6 +1035,9 @@ public:
   */
   void softUpdate() const;
 
+  /// Reload focus symbols on the next update.
+  void invalidate_glyphs();
+
   /// Initializes the menu object.
   /**
   Call this method to fully initialize the menu object.
@@ -1047,6 +1053,9 @@ private:
   LiquidScreen *_p_liquidScreen[MAX_SCREENS]; ///< The LiquidScreen objects
   uint8_t _screenCount; ///< Count of the LiquidScreen objects
   uint8_t _currentScreen;
+#if defined(__AVR__)
+  mutable bool _glyphsInvalid = false;
+#endif
 };
 
 

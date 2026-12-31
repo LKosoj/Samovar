@@ -444,6 +444,7 @@ PumpCalibrationResult pump_calibrate(int stpspeed) {
       return PUMP_CALIBRATION_PROFILE_PERSIST_FAILED;
     }
   } else {
+    CurrrentStepperSpeed = stpspeed;
     startval = SAMOVAR_STARTVAL_CALIBRATION;
     //крутим двигатель, пока не остановят
     if (!stepper_safe_get_state()) stepper_safe_set_current(0);

@@ -305,8 +305,9 @@ static OperationError queue_pending_i2ccal(
     PendingI2CCalCmd command, OperationId& operationId) {
   PendingCommandLockGuard guard(0);
   if (!guard) return OPERATION_ERROR_LOCK_BUSY;
-  const bool calibrationStateValid = command.is_finish
-      ? I2CPumpCalibrating && startval != SAMOVAR_STARTVAL_CALIBRATION
+  const bool calibrationStateValid = (command.is_finish || command.adjust)
+      ? I2CPumpCalibrating && command.address == webCalibrationAddress &&
+          (command.is_finish || startval == SAMOVAR_STARTVAL_IDLE)
       : startval == SAMOVAR_STARTVAL_IDLE && !I2CPumpCalibrating;
   I2CStepperDevice* device = i2c_stepper_device(command.address);
   if (mode_switch_in_progress() || pending_i2ccal_flag || pending_local_cal_flag ||
@@ -331,7 +332,7 @@ static OperationError queue_pending_local_cal(
     PendingLocalCalCmd command, OperationId& operationId) {
   PendingCommandLockGuard guard(0);
   if (!guard) return OPERATION_ERROR_LOCK_BUSY;
-  const bool calibrationStateValid = command.is_finish
+  const bool calibrationStateValid = (command.is_finish || command.adjust)
       ? startval == SAMOVAR_STARTVAL_CALIBRATION && !I2CPumpCalibrating
       : startval == SAMOVAR_STARTVAL_IDLE && !I2CPumpCalibrating;
   if (mode_switch_in_progress() || pending_local_cal_flag || pending_i2ccal_flag ||
@@ -1100,6 +1101,13 @@ struct UiBootstrapSnapshot {
 static bool capture_ui_bootstrap_snapshot(UiBootstrapSnapshot& snapshot);
 static bool write_ui_bootstrap_json(Print& out, const UiBootstrapSnapshot& snapshot);
 
+static uint16_t web_local_steps_per_ml() {
+  portENTER_CRITICAL(&configMux);
+  const uint16_t stepsPerMl = SamSetup.StepperStepMl;
+  portEXIT_CRITICAL(&configMux);
+  return stepsPerMl;
+}
+
 void WebServerInit(void) {
   server.on("/sensor-temperatures", HTTP_GET, [](AsyncWebServerRequest *request) {
     DSTemperatureSnapshot snapshot;
@@ -1172,9 +1180,7 @@ void WebServerInit(void) {
       request->send(409, "text/plain", "BUSY");
       return;
     }
-    portENTER_CRITICAL(&configMux);
-    const uint16_t stepsPerMl = SamSetup.StepperStepMl;
-    portEXIT_CRITICAL(&configMux);
+    const uint16_t stepsPerMl = web_local_steps_per_ml();
     if (command == SAMOVAR_TEST_STEPPER && stepsPerMl == 0) {
       request->send(409, "text/plain", "NOT_CALIBRATED");
       return;
@@ -1353,6 +1359,19 @@ void WebServerInit(void) {
   });
   server.on("/ajax_col_params", HTTP_GET, [](AsyncWebServerRequest *request) {
     handle_column_params_request(request);
+  });
+  server.on("/calibration-state", HTTP_GET, [](AsyncWebServerRequest *request) {
+    const bool external = I2CPumpCalibrating;
+    // При остановке из LCD startval уже сброшен, пока результат ещё пишется в NVS.
+    const bool running = external || startval == SAMOVAR_STARTVAL_CALIBRATION || webCalibrationAddress == 0;
+    const uint16_t stepsPerMl = web_local_steps_per_ml();
+    char body[112];
+    snprintf(body, sizeof(body),
+        R"({"running":%s,"address":%u,"speed":%u,"stepsPerMl":%u})",
+        running ? "true" : "false", external ? unsigned(webCalibrationAddress) : 0U,
+        running ? (external ? unsigned(I2CPumpCmdSpeed) : unsigned(CurrrentStepperSpeed)) : 0U,
+        unsigned(stepsPerMl));
+    send_no_store_response(request, 200, "application/json", body);
   });
   server.on("/calibrate", HTTP_GET, [](AsyncWebServerRequest *request) {
     calibrate_command(request);
@@ -3107,7 +3126,7 @@ void calibrate_command(AsyncWebServerRequest *request) {
   for (size_t index = 0; index < request->params(); index++) {
     const AsyncWebParameter *param = request->getParam(index);
     const bool known = param && (param->name() == "pump" || param->name() == "address" ||
-        param->name() == "start" || param->name() == "finish" || param->name() == "stpstep");
+        param->name() == "adjust" || param->name() == "start" || param->name() == "finish" || param->name() == "stpstep");
     if (!known || param->isFile() || param->isPost() ||
         request_param_count(request, param->name().c_str()) != 1) {
       sendBadRequest(param ? param->name().c_str() : "request", NUMERIC_PARSE_INVALID_ARGUMENT);
@@ -3120,9 +3139,17 @@ void calibrate_command(AsyncWebServerRequest *request) {
   const uint8_t speedCount = request_param_count(request, "stpstep");
   const uint8_t pumpCount = request_param_count(request, "pump");
   const uint8_t addressCount = request_param_count(request, "address");
-  if (startCount + finishCount != 1 || pumpCount > 1 ||
+  const AsyncWebParameter *adjustParam = get_request_param(request, "adjust");
+  const int8_t adjust = !adjustParam ? 0 : adjustParam->value() == "up" ? 1 :
+      adjustParam->value() == "down" ? -1 : 0;
+  if (adjustParam && !adjust) {
+    sendBadRequest("adjust", NUMERIC_PARSE_NOT_ALLOWED);
+    return;
+  }
+  const bool invalidAction = startCount + finishCount + (adjust != 0) != 1;
+  if (invalidAction || pumpCount > 1 ||
       (startCount == 1 ? speedCount != 1 : speedCount != 0)) {
-    sendBadRequest(startCount + finishCount != 1 ? "action" : "stpstep",
+    sendBadRequest(invalidAction ? "action" : "stpstep",
                    NUMERIC_PARSE_INVALID_ARGUMENT);
     return;
   }
@@ -3157,8 +3184,8 @@ void calibrate_command(AsyncWebServerRequest *request) {
   const bool isFinish = finishCount == 1;
   const bool localCalibrating = startval == SAMOVAR_STARTVAL_CALIBRATION;
   const bool i2cCalibrating = I2CPumpCalibrating;
-  const bool invalidState = isFinish
-      ? (isI2C ? !i2cCalibrating || localCalibrating
+  const bool invalidState = (isFinish || adjust)
+      ? (isI2C ? !i2cCalibrating || (adjust && startval != SAMOVAR_STARTVAL_IDLE)
                : !localCalibrating || i2cCalibrating)
       : startval != SAMOVAR_STARTVAL_IDLE || i2cCalibrating;
   if (invalidState) {
@@ -3171,6 +3198,7 @@ void calibrate_command(AsyncWebServerRequest *request) {
   if (!isI2C) {
     PendingLocalCalCmd command = {};
     command.is_finish = isFinish;
+    command.adjust = adjust;
     command.speed = speed;
     queueError = queue_pending_local_cal(command, operationId);
   } else {
@@ -3182,14 +3210,16 @@ void calibrate_command(AsyncWebServerRequest *request) {
         (device->status.status & I2CSTEPPER_V3_STATUS_RUNNING) != 0;
     if (!device || !device->present || i2cstepper_v3_address_is_mixer(address) ||
         (device->capabilities & I2CSTEPPER_V3_CAP_FILLING) == 0 ||
-        (isFinish ? !deviceCalibrating : deviceRunning || deviceCalibrating)) {
+        ((isFinish || adjust) ? !deviceCalibrating || address != webCalibrationAddress
+                              : deviceRunning || deviceCalibrating)) {
       sendBadRequest("address", NUMERIC_PARSE_NOT_ALLOWED);
       return;
     }
     PendingI2CCalCmd command = {};
     command.address = address;
     command.is_finish = isFinish;
-    if (!isFinish) {
+    command.adjust = adjust;
+    if (!isFinish && !adjust) {
       if (device->config.stepsPerMl == 0) {
         sendBadRequest("calibration", NUMERIC_PARSE_INVALID_ARGUMENT);
         return;

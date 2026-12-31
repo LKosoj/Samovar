@@ -45,7 +45,6 @@ static unsigned short CurrrentStepperSpeed = 12;
 static int pairBegin, pairEnd, pauseCalls, startCalls, stopCalls, closeModeCalls;
 static int lastEnd = -1, lastClose = -1, lastReason = -1;
 static bool stepperRunning, i2cResumeAccepted = true;
-static const char* pause_text_ptr;
 static ProgramWaitType programWaitType;
 static unsigned long millis() { return 100; }
 static int pdMS_TO_TICKS(int x) { return x; }
@@ -100,10 +99,17 @@ static bool test_rejected_i2c_resume() {
                "отказ I2C продолжения не должен писать RESUMED или запускать отбор");
 }
 static bool test_menu_beer_manual_pause() {
-  reset(); Samovar_Mode = SAMOVAR_BEER_MODE; startval = 20; menu_pause();
-  if (!check(beerManualPause && !std::strcmp(pause_text_ptr, "Continue"), "Menu должен поставить Beer на ручную паузу")) return false;
+  reset(); Samovar_Mode = SAMOVAR_BEER_MODE; startval = SAMOVAR_STARTVAL_BEER_START;
   menu_pause();
-  return check(!beerManualPause && !std::strcmp(pause_text_ptr, "Pause") && lastEnd == RUNTIME_PAIR_RESUMED,
+  if (!check(!beerManualPause && !std::strcmp(get_pause_text(), "Pause"), "Отклонённая пауза не меняет подпись")) return false;
+  startval = 20; enter_manual_pause();
+  if (!check(!std::strcmp(get_pause_text(), "Continue"), "LCD должен отражать внешнюю паузу")) return false;
+  resume_from_pause();
+  if (!check(!std::strcmp(get_pause_text(), "Pause"), "LCD должен отражать внешнее продолжение")) return false;
+  menu_pause();
+  if (!check(beerManualPause && !std::strcmp(get_pause_text(), "Continue"), "Menu должен поставить Beer на ручную паузу")) return false;
+  menu_pause();
+  return check(!beerManualPause && !std::strcmp(get_pause_text(), "Pause") && lastEnd == RUNTIME_PAIR_RESUMED,
                "Menu должен завершить Beer q2 только после снятия флага");
 }
 static bool test_auto_reasons() {
@@ -152,7 +158,8 @@ def main() -> int:
         source = HARNESS.replace("@PAUSE@", "static void pause_withdrawal(bool Pause) {" + extract_function_body(logic, "void pause_withdrawal(bool Pause)") + "}")
         source = source.replace("@ENTER@", "static void enter_manual_pause() {" + extract_function_body(logic, "void enter_manual_pause()") + "}")
         source = source.replace("@RESUME@", "static void resume_from_pause() {" + extract_function_body(logic, "void resume_from_pause()") + "}")
-        source = source.replace("@MENU@", "static void menu_pause() {" + extract_function_body(menu, "void menu_pause()") + "}")
+        source = source.replace("@MENU@", "static void menu_pause() {" + extract_function_body(menu, "void menu_pause()") + "}"
+                                + "\nstatic const char* get_pause_text() {" + extract_function_body(menu, "const char* get_pause_text(){") + "}")
     except ValueError as error:
         print(f"FAIL: source extraction: {error}", file=sys.stderr)
         return 1

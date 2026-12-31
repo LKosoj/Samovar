@@ -514,8 +514,10 @@ void sensor_init(void) {
   Serial.println("Pressure sensor initialization");
 #endif
 #ifdef BME_STRING
-  writeString((String)BME_STRING + " init...     ", 3);
-  delay(800);
+  if (lcd_found) {
+    writeString((String)BME_STRING + " init...     ", 3);
+    delay(800);
+  }
 
 #ifdef USE_BMP280_ALT
   if (!bme.begin(BMP280_ADDRESS_ALT, BMP280_CHIPID)) {
@@ -526,7 +528,7 @@ void sensor_init(void) {
   if (!bme.begin()) {
 #endif
 #endif
-    writeString((String)BME_STRING + " not found     ", 3);
+    if (lcd_found) writeString((String)BME_STRING + " not found     ", 3);
 #ifdef __SAMOVAR_DEBUG
     Serial.println((String)BME_STRING + " not found");
 #endif
@@ -561,11 +563,13 @@ void sensor_init(void) {
   bmefound = false;
 #endif
 
-  writeString("DS1820 init...     ", 3);
+  if (lcd_found) writeString("DS1820 init...     ", 3);
   scan_ds_adress();
-  DSAddressSnapshot dsSnapshot;
-  copy_ds_address_snapshot(dsSnapshot);
-  writeString("Found " + (String)dsSnapshot.count + "         ", 4);
+  if (lcd_found) {
+    DSAddressSnapshot dsSnapshot;
+    copy_ds_address_snapshot(dsSnapshot);
+    writeString("Found " + (String)dsSnapshot.count + "         ", 4);
+  }
 
   //Для шагового двигателя устанавливаем режим работы - следовать до позиции
   // установка макс. скорости в шагах/сек

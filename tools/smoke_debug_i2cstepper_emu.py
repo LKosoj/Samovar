@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from smoke_helpers import extract_function_body
 
 ROOT = Path(__file__).resolve().parents[1]
 PROTOCOL = ROOT / "libraries" / "I2CStepperProtocol" / "src"
@@ -64,6 +65,48 @@ static void write_config(const I2CStepperV3Config& config) {
   debug_i2c_emu_write(config.address, I2CSTEPPER_V3_REG_CONFIG_A, a, sizeof(a), 0, ok);
   debug_i2c_emu_write(config.address, I2CSTEPPER_V3_REG_CONFIG_B, b, sizeof(b), 0, ok);
 }
+
+struct I2CStepperDevice {
+  uint8_t address;
+  bool present;
+  I2CStepperV3Config config;
+  I2CStepperV3Motion motion;
+} pumpDevice{};
+struct PendingI2CCalCmd {
+  uint8_t address;
+  bool is_finish;
+  int8_t adjust;
+  uint32_t pumpMlHour, cmdSpeed;
+};
+enum OperationError { OPERATION_ERROR_NONE, OPERATION_ERROR_RUNTIME_BUSY,
+  OPERATION_ERROR_I2C_REFRESH_FAILED, OPERATION_ERROR_I2C_CONFIG_BUSY, OPERATION_ERROR_I2C_COMMAND_FAILED };
+static const int SAMOVAR_STARTVAL_IDLE = 0, STEPPER_MAX_SPEED = 8000;
+int startval = 0, webCalibrationAddress = -1;
+uint32_t I2CPumpTargetMl, I2CPumpCmdSpeed, nowMs;
+bool I2CPumpCalibrating, locked, leased;
+I2CStepperDevice* i2c_stepper_device(uint8_t addr) { return addr == 2 ? &pumpDevice : nullptr; }
+bool i2c_stepper_config_begin(I2CStepperDevice&) { if (locked) return false; locked = true; return true; }
+void i2c_stepper_config_end(I2CStepperDevice&) { locked = false; }
+bool i2c_stepper_apply(I2CStepperDevice& d) {
+  write_config(d.config);
+  return command(d.address, I2CSTEPPER_V3_CMD_APPLY, nowMs);
+}
+bool i2c_stepper_write_motion(I2CStepperDevice& d) {
+  uint8_t bytes[I2CSTEPPER_V3_MOTION_SIZE] = {};
+  i2cstepper_v3_encode_motion(bytes, &d.motion);
+  bool ok = false;
+  debug_i2c_emu_write(d.address, I2CSTEPPER_V3_REG_MOTION, bytes, sizeof(bytes), nowMs, ok);
+  return ok;
+}
+bool i2c_stepper_send_command(I2CStepperDevice& d, uint8_t code) { return command(d.address, code, nowMs); }
+OperationError i2c_command_result(bool ok, const I2CStepperDevice&) {
+  return ok ? OPERATION_ERROR_NONE : OPERATION_ERROR_I2C_COMMAND_FAILED;
+}
+bool i2c_stepper_read_config(I2CStepperDevice& d) { d.config = read_config(d.address); return d.config.stepsPerMl > 0; }
+void i2c_stepper_web_lease_begin(uint8_t addr) { leased = addr == 2; }
+void i2c_stepper_web_lease_clear(uint8_t addr) { if (addr == 2) leased = false; }
+uint16_t calibration_adjusted_speed(uint16_t speed, int8_t direction) { @SPEED@ }
+OperationError execute_pending_i2c_calibration(const PendingI2CCalCmd& command) { @EXEC@ }
 
 int main() {
   uint8_t identityBytes[I2CSTEPPER_V3_IDENTITY_SIZE] = {};
@@ -139,6 +182,28 @@ int main() {
   write_config(pump);
   check(!command(2, I2CSTEPPER_V3_CMD_APPLY, 200000) && read_config(2).stepsPerMl == 444,
         "invalid config must be rejected and must not replace the active one");
+  // Обе скорости передаются без повторного старта. 10 с на каждой из трёх скоростей.
+  pumpDevice.address = 2;
+  pumpDevice.present = true;
+  pumpDevice.config = read_config(2);
+  pumpDevice.config.stepsPerMl = 3600;
+  pumpDevice.config.mode = I2CSTEPPER_V3_MODE_FILLING;
+  nowMs = 210000;
+  check(execute_pending_i2c_calibration({2,false,0,1000,1000}) == OPERATION_ERROR_NONE &&
+        leased && I2CPumpCalibrating && !locked, "start addressed calibration");
+  nowMs += 10000;
+  check(execute_pending_i2c_calibration({4,false,1,0,0}) == OPERATION_ERROR_RUNTIME_BUSY, "reject another address");
+  check(execute_pending_i2c_calibration({2,false,1,0,0}) == OPERATION_ERROR_NONE &&
+        status(2,nowMs).currentSpeedStepsPerSec == 1100 && I2CPumpCmdSpeed == 1100, "increase on Nano");
+  nowMs += 10000;
+  check(execute_pending_i2c_calibration({2,false,-1,0,0}) == OPERATION_ERROR_NONE &&
+        I2CPumpCmdSpeed == 990, "decrease from confirmed speed");
+  nowMs += 10000;
+  check(execute_pending_i2c_calibration({2,true,0,0,0}) == OPERATION_ERROR_NONE &&
+        pumpDevice.config.stepsPerMl == 309 && !I2CPumpCalibrating && !leased && !locked,
+        "finish must use the total 30900 steps and refresh changed stepsPerMl");
+  check(execute_pending_i2c_calibration({2,false,1,0,0}) == OPERATION_ERROR_RUNTIME_BUSY &&
+        !status(2,nowMs).status, "late adjustment must not restart pump");
   if (failures) return 1;
   std::cout << "I2CStepper debug emulator checks passed\n";
   return 0;
@@ -157,7 +222,10 @@ def main() -> int:
   with tempfile.TemporaryDirectory(prefix="samovar-i2c-emu-") as temp:
     cpp = Path(temp) / "test.cpp"
     binary = Path(temp) / "test"
-    cpp.write_text(HARNESS, encoding="utf-8")
+    source = (ROOT / 'Samovar.ino').read_text()
+    executor = 'static OperationError execute_pending_i2c_calibration'
+    cpp.write_text(HARNESS.replace('@SPEED@', extract_function_body(source, 'static uint16_t calibration_adjusted_speed'))
+                   .replace('@EXEC@', extract_function_body(source[source.rindex(executor):], executor)), encoding="utf-8")
     result = subprocess.run(
         ["g++", "-std=c++11", "-Wall", "-Wextra", "-Werror", "-I", str(PROTOCOL), "-I", str(ROOT),
          str(cpp), "-o", str(binary)], capture_output=True, text=True, check=False)

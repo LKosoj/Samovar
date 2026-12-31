@@ -56,6 +56,14 @@ class LiquidCrystal_I2C : public Print {
 public:
 	LiquidCrystal_I2C(uint8_t lcd_Addr,uint8_t lcd_cols,uint8_t lcd_rows);
 	void begin(uint8_t cols, uint8_t rows, uint8_t charsize = LCD_5x8DOTS );
+	void beginFrame();
+	void endFrame();
+	void rebegin();
+	bool prepareFrame();
+	bool transferOk() const { return _transferOk; }
+	bool glyphsValid() const { return _glyphsValid; }
+	void invalidateGlyphs() { _glyphsValid = false; }
+	void validateGlyphs() { _glyphsValid = _transferOk; }
 	void clear();
 	void home();
 	void noDisplay();
@@ -113,6 +121,7 @@ void draw_vertical_graph(uint8_t row, uint8_t column, uint8_t len,	uint8_t pixel
 	 
 
 private:
+	void begin_impl(uint8_t cols, uint8_t rows, uint8_t charsize, bool cold);
 	void init_priv();
 	void init_priv(uint8_t sda, uint8_t scl);
 	void send(uint8_t, uint8_t);
@@ -120,7 +129,7 @@ private:
 	void expanderWrite(uint8_t);
 	void pulseEnable(uint8_t);
 	uint8_t _Addr;
-	uint8_t _displayfunction;
+	uint8_t _displayfunction = LCD_4BITMODE | LCD_1LINE | LCD_5x8DOTS;
 	uint8_t _displaycontrol;
 	uint8_t _displaymode;
 	uint8_t _numlines;
@@ -128,6 +137,15 @@ private:
 	uint8_t _cols;
 	uint8_t _rows;
 	uint8_t _backlightval;
+	uint8_t _dotsize = LCD_5x8DOTS;
+	uint8_t _frame[4][20];
+	uint8_t _shown[4][20];
+	uint16_t _frameCol = 0;
+	uint8_t _frameRow = 0;
+	bool _inFrame = false;
+	bool _frameValid = false;
+	bool _transferOk = true;
+	bool _glyphsValid = false;
 };
 
 #endif

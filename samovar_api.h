@@ -64,7 +64,7 @@ enum PumpCalibrationResult : uint8_t {
 };
 
 // Core runtime and messaging
-void writeString(String Str, uint8_t num);
+void writeString(String Str, uint8_t num, bool refresh = true);
 void WriteConsoleLog(String StringLogMsg);
 void SendMsg(const String& m, MESSAGE_TYPE msg_type);
 void SendMsg(const char* m, MESSAGE_TYPE msg_type);
@@ -112,6 +112,8 @@ bool exists(String path);
 void setupMenu();
 void encoder_getvalue();
 void menu_calibrate();
+void menu_apply_calibration();
+void menu_finish_calibration();
 void menu_reset_wifi();
 void menu_switch_focus();
 void menu_samovar_start();

@@ -15,6 +15,10 @@ let calibrationRunning = false;
 let calibrationInFlight = false;
 let externalLeaseTimer = 0;
 let leaseInFlight = false;
+let stateTimer = 0;
+let stateInFlight = false;
+let stateVersion = 0;
+let otherPumpRunning = false;
 
 function externalCalibration() {
   return externalAddress !== 0;
@@ -46,10 +50,49 @@ function updateCalibrationButton() {
   const running = calibrationRunning;
   document.getElementById('calibrateid').value = running
     ? 'Зафиксировать 100 мл' : 'Начать калибровку';
-  document.getElementById('calibrateid').disabled = calibrationInFlight;
-  document.getElementById('kstepperspd').disabled = running || calibrationInFlight;
+  document.getElementById('calibrateid').disabled = calibrationInFlight || otherPumpRunning;
+  document.getElementById('kstepperspd').disabled = running || calibrationInFlight || otherPumpRunning;
+  for (const id of ['speed-down', 'speed-up']) {
+    document.getElementById(id).disabled = !running || calibrationInFlight || otherPumpRunning;
+  }
   const save = document.getElementById('save');
-  if (save) save.disabled = running || calibrationInFlight;
+  if (save) save.disabled = running || calibrationInFlight || otherPumpRunning;
+}
+
+async function refreshCalibrationState() {
+  if (stateInFlight || calibrationInFlight) return;
+  stateInFlight = true;
+  const version = stateVersion;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 4000);
+  try {
+    const response = await fetch('/calibration-state', {cache: 'no-store', signal: ctrl.signal});
+    if (!response.ok) throw new Error(response.status);
+    const state = await response.json();
+    if (version !== stateVersion || calibrationInFlight) return;
+    const wasRunning = calibrationRunning;
+    otherPumpRunning = state.running && Number(state.address) !== externalAddress;
+    calibrationRunning = state.running && !otherPumpRunning;
+    if (calibrationRunning) document.getElementById('kstepperspd').value = String(state.speed);
+    if (wasRunning && !state.running && !externalCalibration() && Number(state.stepsPerMl) > 0) {
+      localStepsPerMl = Number(state.stepsPerMl);
+      document.getElementById('stepperstepml').value = String(localStepsPerMl * 100);
+    }
+    if (wasRunning !== calibrationRunning || (calibrationRunning && !externalLeaseTimer)) updateExternalLease();
+    updateCalibrationButton();
+    if (state.running) startStatePolling();
+    else { clearInterval(stateTimer); stateTimer = 0; }
+    if (wasRunning && !state.running && externalCalibration()) await readExternalCalibration();
+  } catch (error) {
+    SamovarApp.showRequestError('Ошибка сети при калибровке: ' + error);
+  } finally {
+    clearTimeout(timer);
+    stateInFlight = false;
+  }
+}
+
+function startStatePolling() {
+  if (!stateTimer) stateTimer = window.setInterval(refreshCalibrationState, 1000);
 }
 
 async function readExternalCalibration() {
@@ -80,13 +123,15 @@ async function readExternalCalibration() {
   document.getElementById('stepperstepml').value = String(externalStepsPerMl);
 }
 
-async function calibrate() {
-  if (calibrationInFlight) return false;
+async function calibrate(adjust) {
+  if (calibrationInFlight || otherPumpRunning || (adjust && !calibrationRunning)) return false;
   const wasRunning = calibrationRunning;
   const params = new URLSearchParams();
   if (externalCalibration()) params.set('address', String(externalAddress));
   else params.set('pump', 'local');
-  if (wasRunning) {
+  if (adjust) {
+    params.set('adjust', adjust);
+  } else if (wasRunning) {
     params.set('finish', '1');
   } else {
     const speed = SamovarApp.readNumericInput('kstepperspd', {
@@ -97,6 +142,7 @@ async function calibrate() {
     params.set('start', '1');
   }
   calibrationInFlight = true;
+  stateVersion++;
   updateCalibrationButton();
   try {
     let acceptance;
@@ -117,8 +163,14 @@ async function calibrate() {
       clearTimeout(timer);
     }
     await SamovarApp.waitForOperation(acceptance.operationId);
+    if (adjust) {
+      SamovarApp.clearRequestError();
+      return true;
+    }
     calibrationRunning = !wasRunning;
     updateExternalLease();
+    if (calibrationRunning) startStatePolling();
+    else { clearInterval(stateTimer); stateTimer = 0; }
     if (!calibrationRunning) {
       if (externalCalibration()) {
         await readExternalCalibration();
@@ -146,12 +198,13 @@ async function calibrate() {
   } finally {
     calibrationInFlight = false;
     updateCalibrationButton();
+    if (adjust) await refreshCalibrationState();
   }
 }
 
 async function saveCalibration(event) {
   event.preventDefault();
-  if (externalCalibration() || calibrationRunning || calibrationInFlight) return false;
+  if (externalCalibration() || calibrationRunning || calibrationInFlight || otherPumpRunning) return false;
   const steps = SamovarApp.readNumericInput('stepperstepml', {
     label: 'Шагов на 100 мл', integer: true, min: 100, max: 6553500,
     accept: value => value % 100 === 0,
@@ -218,7 +271,7 @@ window.onload = async function() {
       if (!await SamovarApp.loadUiBootstrap(data => { bootstrap = data; })) return;
       SamovarApp.applyModeNavigation(bootstrap.mode);
       calibrationRunning = Boolean(bootstrap.calibrationRunning);
-      if (bootstrap.processRunning || calibrationRunning) {
+      if (bootstrap.processRunning && !calibrationRunning) {
         SamovarApp.showRequestError('Калибровка внешнего насоса сейчас недоступна.');
         return;
       }
@@ -238,9 +291,16 @@ window.onload = async function() {
     document.getElementById('stepperstepml').value = String(localStepsPerMl * 100);
   }
   document.forms.setupform.addEventListener('submit', saveCalibration);
+  window.addEventListener("focus", refreshCalibrationState);
   updateCalibrationButton();
+  if (calibrationRunning) {
+    otherPumpRunning = true;
+    updateCalibrationButton();
+    startStatePolling();
+    await refreshCalibrationState();
+  }
 };
-window.addEventListener('beforeunload', () => clearInterval(externalLeaseTimer));
+window.addEventListener('beforeunload', () => { clearInterval(externalLeaseTimer); clearInterval(stateTimer); });
 </script>
 </head>
 <body>
@@ -252,6 +312,8 @@ window.addEventListener('beforeunload', () => clearInterval(externalLeaseTimer))
 <div class="tabcontent" style="display: block;border-top: solid;border-top-width: 1px;border-top-color: rgb(204, 204, 204);">
 <h2>Объем жидкости : <span>100</span> мл.</h2>
 <h2><label for="kstepperspd">Скорость шагового двигателя :</label> <input id='kstepperspd' type='text' inputmode='numeric' value='' style="width: 6em;"> шагов/сек.</h2>
+<button id="speed-down" type="button" class="button" disabled onclick="calibrate('down')">−10%</button>
+<button id="speed-up" type="button" class="button" disabled onclick="calibrate('up')">+10%</button>
 <h2><label id="steps-label" for="stepperstepml">Шагов на 100 мл:</label> <input id='stepperstepml' type='text' inputmode='numeric' value='' style="width: 6em;"></h2>
 <input id='calibrateid' type='button' value='Начать калибровку' onclick='calibrate();' class="button">
 <input id='save' type='submit' value='Сохранить' class="button">

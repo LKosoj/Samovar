@@ -22,6 +22,7 @@ struct DebugI2CNano {
   bool busy;          // привод занят: мотор крутится или идёт пауза цикла мешалки
   bool paused;
   bool calibration;
+  uint32_t calibrationSteps;  // шаги до последней смены скорости
   uint32_t speed;     // шагов в секунду
   uint32_t target;    // шагов до остановки, 0 - без остановки
   uint32_t phaseMs;   // начало текущей фазы (вращение или пауза)
@@ -179,12 +180,22 @@ inline uint8_t debug_i2c_execute(DebugI2CNano& nano, uint8_t command, uint32_t n
       if (nano.busy || nano.calibration || speed < 1 ||
           speed > I2CSTEPPER_V3_MAX_SPEED_STEPS_PER_SEC) return I2CSTEPPER_V3_ERR_BAD_CONFIG;
       debug_i2c_start(nano, speed, 0, now);
+      nano.calibrationSteps = 0;
       nano.calibration = true;
       return I2CSTEPPER_V3_ERR_NONE;
     }
+    case I2CSTEPPER_V3_CMD_CALIBRATE_SPEED:
+      if (!nano.calibration || !nano.busy || nano.motion.mode != nano.active.mode ||
+          nano.motion.targetSteps || nano.motion.direction || !nano.motion.speedStepsPerSec ||
+          nano.motion.speedStepsPerSec > 8000)
+        return I2CSTEPPER_V3_ERR_BAD_CONFIG;
+      nano.calibrationSteps += debug_i2c_steps_done(nano, now);
+      nano.phaseMs = now;
+      nano.speed = nano.motion.speedStepsPerSec;
+      return I2CSTEPPER_V3_ERR_NONE;
     case I2CSTEPPER_V3_CMD_CALIBRATE_FINISH: {
       if (!nano.calibration) return I2CSTEPPER_V3_ERR_BAD_CONFIG;
-      const uint32_t measured = debug_i2c_steps_done(nano, now) / 100UL;
+      const uint32_t measured = (nano.calibrationSteps + debug_i2c_steps_done(nano, now)) / 100UL;
       nano.busy = false;
       nano.calibration = false;
       if (measured == 0) return I2CSTEPPER_V3_ERR_EEPROM_WRITE;

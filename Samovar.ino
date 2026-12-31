@@ -221,6 +221,7 @@ SET_LOOP_TASK_STACK_SIZE(9 * 1024);
 // Определения буфера времени для LCD (см. extern в Samovar.h)
 char tst[32] = "00:00:00   00:00:00";
 char* timestr = (char*)tst;
+static volatile bool lcdSleeping = false;
 
 hw_timer_t *timer = NULL;
 portMUX_TYPE timerMux = portMUX_INITIALIZER_UNLOCKED;
@@ -988,9 +989,9 @@ static void tick_update_clock_strings() {
   format_ntp_snapshot(epoch, localCrt, localTime);
   String uptime = format_uptime((unsigned long)(millis() / 1000UL));
   String localStrCrt = localTime + "     " + uptime;
-  snprintf(tst, sizeof(tst), "%s   %s",
-           localTime.c_str(),
-           uptime.c_str());
+  if (lcd_found && !lcdSleeping) {
+    snprintf(tst, sizeof(tst), "%s   %s", localTime.c_str(), uptime.c_str());
+  }
   bool locked = runtime_state_lock(pdMS_TO_TICKS(50));
   if (locked) {
     Crt = localCrt;
@@ -1331,7 +1332,8 @@ volatile bool pending_i2cpump_flag = false;
 //        из async недопустимы).
 struct PendingI2CCalCmd {
   uint8_t address;
-  bool is_finish;   // false=start, true=finish
+  bool is_finish;
+  int8_t adjust;  // -1 / +1, без повторного запуска
   uint32_t pumpMlHour;
   uint32_t cmdSpeed;
   OperationId operationId;
@@ -1340,6 +1342,20 @@ static_assert(sizeof(PendingI2CCalCmd) <= 20,
               "PendingI2CCalCmd exceeds its request-draft budget");
 PendingI2CCalCmd pending_i2ccal_buf;
 volatile bool pending_i2ccal_flag = false;
+
+// Встроенный насос имеет адрес 0, внешний — адрес Nano.
+static volatile uint8_t webCalibrationAddress = UINT8_MAX;
+
+static bool web_calibration_active() {
+  if (webCalibrationAddress == 0) return startval == SAMOVAR_STARTVAL_CALIBRATION;
+  return webCalibrationAddress != UINT8_MAX && I2CPumpCalibrating;
+}
+
+static uint16_t calibration_adjusted_speed(uint16_t speed, int8_t direction) {
+  const int change = speed < 10 ? 1 : (speed + 5) / 10;
+  const int next = speed + direction * change;
+  return next < 1 ? 1 : next > STEPPER_MAX_SPEED ? STEPPER_MAX_SPEED : next;
+}
 
 static volatile uint32_t i2cStepperWebLeaseMs[I2CSTEPPER_DEVICE_COUNT] = {};
 static volatile bool i2cStepperWebLeaseActive[I2CSTEPPER_DEVICE_COUNT] = {};
@@ -1369,19 +1385,24 @@ static void tick_i2c_stepper_web_lease() {
     if (!i2cStepperWebLeaseActive[index]) continue;
     const uint32_t leaseMs = i2cStepperWebLeaseMs[index];
     const uint32_t now = millis();
-    if (static_cast<int32_t>(now - leaseMs) <= static_cast<int32_t>(6000UL)) continue;
     I2CStepperDevice& device = i2cSteppers[index];
-    if (!device.present ||
-        (device.status.status & I2CSTEPPER_V3_STATUS_CALIBRATION) == 0) {
-      i2cStepperWebLeaseActive[index] = false;
-    } else if (i2c_stepper_stop(device)) {
-      i2cStepperWebLeaseActive[index] = false;
+    const bool stopped = device.present &&
+        (device.status.status & I2CSTEPPER_V3_STATUS_CALIBRATION) == 0;
+    if (!stopped) {
+      if (static_cast<int32_t>(now - leaseMs) <= static_cast<int32_t>(6000UL)) continue;
+      if (device.present && !i2c_stepper_stop(device)) continue;
+    }
+    i2cStepperWebLeaseActive[index] = false;
+    if (webCalibrationAddress == index + I2CSTEPPER_V3_ADDRESS_MIN) {
+      I2CPumpCalibrating = false;
+      I2CPumpCmdSpeed = 0;
     }
   }
 }
 
 struct PendingLocalCalCmd {
   bool is_finish;
+  int8_t adjust;
   uint16_t speed;
   OperationId operationId;
 };
@@ -1705,17 +1726,24 @@ static OperationError execute_pending_i2c_pump(
 
 static OperationError execute_pending_i2c_calibration(
     const PendingI2CCalCmd& command) {
+  const bool active = command.is_finish || command.adjust;
+  if ((!command.is_finish && startval != SAMOVAR_STARTVAL_IDLE) || active != I2CPumpCalibrating ||
+      (active && command.address != webCalibrationAddress)) return OPERATION_ERROR_RUNTIME_BUSY;
   I2CStepperDevice* device = i2c_stepper_device(command.address);
   if (!device || !device->present) return OPERATION_ERROR_I2C_REFRESH_FAILED;
-  if (!i2c_stepper_config_begin(*device)) {
-    return OPERATION_ERROR_I2C_CONFIG_BUSY;
-  }
+  if (!i2c_stepper_config_begin(*device)) return OPERATION_ERROR_I2C_CONFIG_BUSY;
 
   I2CStepperDevice candidate = *device;
-  bool commandSucceeded = false;
+  bool commandSucceeded;
   if (command.is_finish) {
     commandSucceeded = i2c_stepper_send_command(
         candidate, I2CSTEPPER_V3_CMD_CALIBRATE_FINISH);
+  } else if (command.adjust) {
+    candidate.motion = {};
+    candidate.motion.mode = candidate.config.mode;
+    candidate.motion.speedStepsPerSec = calibration_adjusted_speed(I2CPumpCmdSpeed, command.adjust);
+    commandSucceeded = i2c_stepper_write_motion(candidate) &&
+        i2c_stepper_send_command(candidate, I2CSTEPPER_V3_CMD_CALIBRATE_SPEED);
   } else {
     candidate.config.pumpMlHour = command.pumpMlHour;
     commandSucceeded = i2c_stepper_apply(candidate) &&
@@ -1723,18 +1751,21 @@ static OperationError execute_pending_i2c_calibration(
   }
 
   OperationError result = i2c_command_result(commandSucceeded, candidate);
-  if (result == OPERATION_ERROR_NONE) result = confirm_i2c_candidate(candidate);
   if (result == OPERATION_ERROR_NONE && command.is_finish) {
-    // Калибровка уже физически завершена: CALIBRATE_FINISH подтверждена насосом,
-    // а confirm_i2c_candidate() перечитал новый stepsPerMl из его регистров.
-    // Отменить это отказом записи в NVS нельзя, поэтому staging-схема
+    // Nano заменила stepsPerMl. Сравнение со старой конфигурацией отвергло бы новый результат.
+    if (!i2c_stepper_read_config(candidate)) result = OPERATION_ERROR_I2C_REFRESH_FAILED;
     *device = candidate;
     I2CPumpCalibrating = false;
+    I2CPumpCmdSpeed = 0;
     i2c_stepper_web_lease_clear(command.address);
+  } else if (result == OPERATION_ERROR_NONE && command.adjust) {
+    *device = candidate;
+    I2CPumpCmdSpeed = candidate.motion.speedStepsPerSec;
   } else if (result == OPERATION_ERROR_NONE) {
     *device = candidate;
     I2CPumpTargetMl = 0;
     I2CPumpCmdSpeed = command.cmdSpeed;
+    webCalibrationAddress = command.address;
     I2CPumpCalibrating = true;
     i2c_stepper_web_lease_begin(command.address);
   }
@@ -1744,9 +1775,19 @@ static OperationError execute_pending_i2c_calibration(
 
 static OperationError execute_pending_local_calibration(
     const PendingLocalCalCmd& command) {
+  const bool active = command.is_finish || command.adjust;
+  if (I2CPumpCalibrating || startval != (active ? SAMOVAR_STARTVAL_CALIBRATION : SAMOVAR_STARTVAL_IDLE))
+    return OPERATION_ERROR_RUNTIME_BUSY;
+  if (command.adjust) {
+    if (!stepper_safe_get_state()) return OPERATION_ERROR_RUNTIME_BUSY;
+    const uint16_t speed = calibration_adjusted_speed(CurrrentStepperSpeed, command.adjust);
+    if (pump_calibrate(speed) != PUMP_CALIBRATION_OK) return OPERATION_ERROR_RUNTIME_BUSY;
+    return OPERATION_ERROR_NONE;
+  }
   switch (pump_calibrate(command.is_finish ? 0 : command.speed)) {
     case PUMP_CALIBRATION_OK:
-      if (!command.is_finish) CurrrentStepperSpeed = command.speed;
+      if (command.is_finish) menu_apply_calibration();
+      else webCalibrationAddress = 0;
       return OPERATION_ERROR_NONE;
     case PUMP_CALIBRATION_INVALID_STATE:
       return OPERATION_ERROR_RUNTIME_BUSY;
@@ -3128,10 +3169,12 @@ static void setup_init_output_pins() {
 
 static void setup_init_menu_display_and_chip_id() {
   //Настраиваем меню
-  setupMenu();
-  writeString(F("      Samovar "), 1);
-  writeString("     Version " + (String)SAMOVAR_VERSION, 2);
-  writeString(F("Connecting to WI-FI"), 3);
+  if (lcd_found) {
+    setupMenu();
+    writeString(F("      Samovar "), 1, false);
+    writeString("     Version " + (String)SAMOVAR_VERSION, 2, false);
+    writeString(F("Connecting to WI-FI"), 3);
+  }
 
   for (uint8_t i = 0; i < 17; i = i + 8) {
     chipId |= ((ESP.getEfuseMac() >> (40 - i)) & 0xff) << i;
@@ -3195,10 +3238,12 @@ static void setup_finalize_boot_display() {
   lua_init();
 #endif
 
-  writeString(F("      Samovar     "), 1);
-  writeString("     Version " + (String)SAMOVAR_VERSION, 2);
-  writeString(F("                  "), 3);
-  writeString(F("      Started     "), 4);
+  if (lcd_found) {
+    writeString(F("      Samovar     "), 1, false);
+    writeString("     Version " + (String)SAMOVAR_VERSION, 2, false);
+    writeString(F("                  "), 3, false);
+    writeString(F("      Started     "), 4);
+  }
   
   get_task_stack_usage();
   Serial.println("Samovar ready");
@@ -3324,15 +3369,17 @@ static void setup_connect_wifi_and_notify() {
 #endif
   }
 
-  writeString(F("Connected"), 4);
+  if (lcd_found) writeString(F("Connected"), 4);
 
 #ifdef SAMOVAR_USE_BLYNK
   // Без BlynkLockGuard: это setup(), задачи (GetClockTicker) и loop() ещё не
   // стартовали (xTaskCreatePinnedToCore ниже по коду) - конкурентного доступа
   // к Blynk здесь быть не может.
   if (SamSetup.blynkauth[0] != 0 && !wifiAP) {
-    writeString(F("Connecting to Blynk "), 3);
-    writeString(F("               "), 4);
+    if (lcd_found) {
+      writeString(F("Connecting to Blynk "), 3, false);
+      writeString(F("               "), 4);
+    }
 #ifdef __SAMOVAR_DEBUG
     Serial.println(F("Connecting to Blynk"));
 #endif
@@ -3417,31 +3464,91 @@ constexpr uint32_t LOOP_WDT_TIMEOUT_S = 10;
 
 static QueueHandle_t encoderQueue;
 static constexpr int ENCODER_QUEUE_LENGTH = 128;
-static uint8_t encoderPins;
 
-// Пока меню занято дисплеем, сохраняем переходы контактов вместе с состоянием кнопки.
-static void IRAM_ATTR encoderEdge() {
+// Оба контакта поворота и обе кнопки в одном снимке, в порядке изменений.
+static uint8_t IRAM_ATTR read_button_pins() {
   uint8_t pins = digitalRead(ENC_CLK) | (digitalRead(ENC_DT) << 1) | (!digitalRead(ENC_SW) << 2);
-  xQueueSendFromISR(encoderQueue, &pins, nullptr);
+#ifdef BTN_PIN
+  pins |= digitalRead(BTN_PIN) << 3;
+#endif
+  return pins;
+}
+
+static void IRAM_ATTR encoderEdge() {
+  uint8_t pins = read_button_pins();
+  BaseType_t wake = pdFALSE;
+  xQueueSendFromISR(encoderQueue, &pins, &wake);
+  if (wake) portYIELD_FROM_ISR();
+}
+
+enum : uint8_t { MENU_NONE, MENU_RIGHT, MENU_LEFT, MENU_RIGHT_HELD, MENU_LEFT_HELD, MENU_CLICK };
+static QueueHandle_t menuEvents;
+static volatile bool lcdWakeRequested = false;
+#ifdef BTN_PIN
+static QueueHandle_t mainButtonEvents;
+#endif
+
+// После загрузки только эта задача опрашивает обе библиотеки. Действия выполняет loop().
+static void poll_buttons(uint8_t pins) {
+#ifdef BTN_PIN
+  btn.tick(bool(pins & 8));
+  bool held = btn.isHolded();
+  if (held || btn.isClick()) xQueueSend(mainButtonEvents, &held, 0);
+#endif
+  if (!lcd_found && webCalibrationAddress == UINT8_MAX) return;
+  encoder.tick(pins & 1, pins & 2, pins & 4);
+  uint8_t event;
+  if (encoder.isRight()) event = MENU_RIGHT;
+  else if (encoder.isLeft()) event = MENU_LEFT;
+  else if (encoder.isRightH()) event = MENU_RIGHT_HELD;
+  else if (encoder.isLeftH()) event = MENU_LEFT_HELD;
+  else if (encoder.isClick()) event = MENU_CLICK;
+  else return;
+  if (lcdSleeping) {
+    lcdWakeRequested = true;
+    return;
+  }
+  xQueueSend(menuEvents, &event, 0);
+}
+
+static void button_task(void*) {
+  uint8_t pins = read_button_pins();
+  uint32_t lastEdge = millis();
+  for (;;) {
+    poll_buttons(pins);
+    // В покое ждём прерывания. Во время удержания и после отпускания
+    // Gyver нужны повторные вызовы для проверки времени и дребезга.
+    const bool active = (pins & 12) || millis() - lastEdge <= ENC_DEBOUNCE_BUTTON;
+    if (xQueueReceive(encoderQueue, &pins, active ? pdMS_TO_TICKS(5) : portMAX_DELAY)) {
+      lastEdge = millis();
+    } else {
+      pins = read_button_pins();
+    }
+  }
 }
 
 static void setup_encoder_interrupts() {
   static StaticQueue_t queue;
   static uint8_t edges[ENCODER_QUEUE_LENGTH];
   encoderQueue = xQueueCreateStatic(sizeof(edges), sizeof(uint8_t), edges, &queue);
-  encoderPins = digitalRead(ENC_CLK) | (digitalRead(ENC_DT) << 1);
+  static StaticQueue_t menuQueue;
+  static uint8_t actions[32];
+  menuEvents = xQueueCreateStatic(sizeof(actions), sizeof(uint8_t), actions, &menuQueue);
+#ifdef BTN_PIN
+  btn.setTickMode(MANUAL);
+  static StaticQueue_t buttonQueue;
+  static uint8_t presses[8];
+  mainButtonEvents = xQueueCreateStatic(sizeof(presses), sizeof(uint8_t), presses, &buttonQueue);
+#endif
   attachInterrupt(ENC_CLK, encoderEdge, CHANGE);
   attachInterrupt(ENC_DT, encoderEdge, CHANGE);
-}
-
-static void tick_encoder_turns() {
-  // GyverEncoder хранит только один поворот. Сразу отдаём его меню.
-  for (int i = 0; i < ENCODER_QUEUE_LENGTH && xQueueReceive(encoderQueue, &encoderPins, 0); ++i) {
-    encoder.tick(encoderPins & 1, encoderPins & 2, encoderPins & 4);
-    if (encoder.isTurn()) return;
-  }
-  // При неподвижной ручке продолжаем опрашивать кнопку.
-  encoder.tick(encoderPins & 1, encoderPins & 2, !digitalRead(ENC_SW));
+  attachInterrupt(ENC_SW, encoderEdge, CHANGE);
+#ifdef BTN_PIN
+  attachInterrupt(BTN_PIN, encoderEdge, CHANGE);
+#endif
+  static StaticTask_t task;
+  static StackType_t stack[3072 / sizeof(StackType_t)];
+  xTaskCreateStatic(button_task, "Buttons", sizeof(stack), nullptr, 2, stack, &task);
 }
 
 void setup() {
@@ -3576,7 +3683,7 @@ void setup() {
 
   setup_stepper_timer_and_pwm();
 
-  // Инициализация кнопок и энкодера (обработка в loop())
+  // До запуска button_task кнопка используется для входа в режим точки доступа.
 #ifdef BTN_PIN
   btn.setType(LOW_PULL);
   btn.setTickMode(AUTO);
@@ -4415,9 +4522,8 @@ void loop() {
 
 #ifdef BTN_PIN
   //обработка нажатий кнопки и разное поведение в зависимости от режима работы
-  btn.tick();
-  const bool mainButtonHeld = btn.isHolded();
-  const bool mainButtonClicked = btn.isClick();
+  bool mainButtonHeld = false;
+  const bool mainButtonClicked = xQueueReceive(mainButtonEvents, &mainButtonHeld, 0) && !mainButtonHeld;
   if (!mode_switch_in_progress()) {
     if (Samovar_Mode == SAMOVAR_RECTIFICATION_MODE) {
       if (mainButtonHeld && PowerOn &&
@@ -4428,9 +4534,7 @@ void loop() {
       } else if (mainButtonClicked) {
         //Выход из режима калибровки - короткое нажатие на кнопку.
         if (startval == SAMOVAR_STARTVAL_CALIBRATION) {
-          startval = SAMOVAR_STARTVAL_IDLE;
-          menu_calibrate();
-          menu_switch_focus();
+          menu_finish_calibration();
         } else if (!PowerOn) {
           //если выключен - включаем
           set_power(true);
@@ -4499,7 +4603,7 @@ void loop() {
         pump_calibrate(CurrrentStepperSpeed);
         break;
       case CALIBRATE_STOP:
-        pump_calibrate(0);
+        if (pump_calibrate(0) == PUMP_CALIBRATION_OK) menu_apply_calibration();
         break;
       case SAMOVAR_PAUSE:
         // [P2 п.6][Ревью] Тело консолидировано в enter_manual_pause() (logic.h).
@@ -4617,8 +4721,9 @@ void loop() {
   session_checkpoint_tick();
   publish_ui_state_from_loop();
 
-  // Обработка энкодера
-  encoder_getvalue();
+  // Обработка энкодера. Без LCD он нужен только для калибровки из браузера.
+  if ((lcd_found && (!lcdSleeping || lcdWakeRequested || startval == SAMOVAR_STARTVAL_CALIBRATION)) ||
+      webCalibrationAddress != UINT8_MAX) encoder_getvalue();
 
 #ifdef USE_HEAD_LEVEL_SENSOR
   head_level_sensor_tick();
@@ -5840,10 +5945,12 @@ void configModeCallback(AsyncWiFiManager *myWiFiManager) {
   Serial.println(myWiFiManager->getConfigPortalSSID());
   Serial.print(F("IP: "));
   Serial.println(WiFi.softAPIP());
-  writeString(F("Entered config WiFi "), 1);
-  writeString(F("SSID: Samovar       "), 2);
-  writeString(F("IP:                 "), 3);
-  writeString(WiFi.softAPIP().toString(), 4);
+  if (lcd_found) {
+    writeString(F("Entered config WiFi "), 1, false);
+    writeString(F("SSID: Samovar       "), 2, false);
+    writeString(F("IP:                 "), 3, false);
+    writeString(WiFi.softAPIP().toString(), 4);
+  }
 }
 
 void saveConfigCallback() {

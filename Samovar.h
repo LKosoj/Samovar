@@ -396,7 +396,6 @@ char startval_text_val[20];
 char* startval_text = (char*)startval_text_val;
 char* power_text_ptr = (char*)"ON";
 char* calibrate_text_ptr = (char*)"Start";
-char* pause_text_ptr = (char*)"Pause";
 String StrCrt;
 String Crt;
 uint8_t CurMin, OldMin;

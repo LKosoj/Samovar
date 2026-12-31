@@ -33,7 +33,7 @@ calibration = body(SAMOVAR[calibration_offset:],
                    "static OperationError execute_pending_i2c_calibration")
 require_ordered_tokens("Nano calibration confirmation", calibration, [
     "i2c_stepper_device(command.address)", "I2CSTEPPER_V3_CMD_CALIBRATE_FINISH",
-    "confirm_i2c_candidate(candidate)", "*device = candidate",
+    "i2c_stepper_read_config(candidate)", "*device = candidate",
     "I2CPumpCalibrating = false", "i2c_stepper_web_lease_clear(command.address)",
 ], errors)
 if "save_profile_nvs(SamSetup)" in calibration:

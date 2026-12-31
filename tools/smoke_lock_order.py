@@ -499,7 +499,7 @@ CONFIGMUX_SITES = [
      "snapshot.setup = SamSetup;"),
     ("WebServer.ino", "void WebServerInit(void)",
      "memcpy(token, SamSetup.blynkauth, sizeof(token));"),
-    ("WebServer.ino", "void WebServerInit(void)",
+    ("WebServer.ino", "static uint16_t web_local_steps_per_ml()",
      "const uint16_t stepsPerMl = SamSetup.StepperStepMl;"),
     ("beer.h", "void FinishAutoTune()",
      "SamSetup = profileCandidate;"),

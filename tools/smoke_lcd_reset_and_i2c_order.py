@@ -12,9 +12,8 @@
      переполняется каждые 256 с), а использует дедлайн next_lcd_reset_ms.
   2. Samovar_ini.h объявляет #define LCD_RESET_PERIOD_MS (значение не пиним -
      это решение координатора, а не то, что тест обязан перепроверять).
-  3. menu_reset_lcd() (Menu.ino) зовёт lcd.begin(20, 4) и не зовёт lcd.init() -
-     init() внутри библиотеки сам вызывает Wire.begin()/begin(), вторая
-     задержка ~1 с и сброс настроек шины, выставленных в setup().
+  3. menu_reset_lcd() выполняет быстрый повторный запуск lcd.rebegin()
+     и запрашивает восстановление символов выделения.
   4. setup_wifi_stack_defaults() (Samovar.ino) настраивает Wire.setClock(100000)
      и Wire.setTimeOut(10) сразу после Wire.begin(LCD_SDA, LCD_SCL).
   5. В triggerSysTicker() (Samovar.ino) mode_dispatch_alarm() вызывается раньше
@@ -24,10 +23,8 @@
   6. refresh_i2c_stepper_cache() (Samovar.ino) передаёт в i2c_stepper_refresh()
      укороченный таймаут I2C_CACHE_LOCK_WAIT_MS (100 мс), а не таймаут по
      умолчанию (I2C_LOCK_WAIT_MS = 1000 мс, общий с записью конфигурации).
-  7. setupMenu() (Menu.ino) зовёт lcd.begin(LCD_COLUMNS, LCD_ROWS) и не зовёт
-     lcd.init() - setupMenu() выполняется в setup() ПОСЛЕ Wire.setClock/setTimeOut
-     (setup_wifi_stack_defaults() вызывается раньше setup_init_menu_display_and_chip_id()),
-     так что lcd.init() из библиотеки перебивал бы уже выставленные настройки шины.
+  7. menu_start_lcd() использует lcd.begin(LCD_COLUMNS, LCD_ROWS).
+     lcd.init() заново вызывает Wire.begin() и меняет настройки шины.
 
 Содержательность каждой проверки подтверждена мутацией: тело реальной функции
 берётся из файла, точечно мутируется в памяти обратно к старому (сломанному)
@@ -45,8 +42,8 @@ SAMOVAR_INI_PATH = ROOT / "Samovar_ini.h"
 SAMOVAR_INO_PATH = ROOT / "Samovar.ino"
 
 ENCODER_SIGNATURE = "void encoder_getvalue()"
-MENU_RESET_LCD_SIGNATURE = "void menu_reset_lcd()"
-SETUP_MENU_SIGNATURE = "void setupMenu()"
+MENU_RESET_LCD_SIGNATURE = "bool menu_reset_lcd()"
+SETUP_MENU_SIGNATURE = "static bool menu_start_lcd()"
 SETUP_WIFI_SIGNATURE = "static void setup_wifi_stack_defaults()"
 TRIGGER_SYSTICKER_SIGNATURE = "void triggerSysTicker(void *parameter)"
 CACHE_REFRESH_SIGNATURE = "static void refresh_i2c_stepper_cache()"
@@ -72,8 +69,8 @@ def check_lcd_reset_deadline(body: str, errors: list[str]) -> None:
         [
             "static uint32_t next_lcd_reset_ms = LCD_RESET_PERIOD_MS;",
             "if ((int32_t)(millis() - next_lcd_reset_ms) >= 0) {",
-            "menu_reset_lcd();",
-            "next_lcd_reset_ms += LCD_RESET_PERIOD_MS;",
+            "if (menu_reset_lcd()) {",
+            "next_lcd_reset_ms = millis() + LCD_RESET_PERIOD_MS;",
         ],
         errors,
     )
@@ -85,10 +82,10 @@ def check_lcd_reset_period_define(ini_source: str, errors: list[str]) -> None:
         errors.append("Samovar_ini.h: нет #define LCD_RESET_PERIOD_MS")
 
 
-# --- 3. menu_reset_lcd(): lcd.begin(20, 4) есть, lcd.init() убран ---------------------------
+# --- 3. menu_reset_lcd(): lcd.rebegin() есть, lcd.init() убран ---------------------------
 def check_menu_reset_lcd(body: str, errors: list[str]) -> None:
-    if "lcd.begin(20, 4)" not in body:
-        errors.append("menu_reset_lcd: нет lcd.begin(20, 4)")
+    if "lcd.rebegin()" not in body or "main_menu1.invalidate_glyphs()" not in body:
+        errors.append("menu_reset_lcd: нужны быстрый повторный запуск и обновление знаков")
     if "lcd.init()" in body:
         errors.append(
             "menu_reset_lcd: остался lcd.init() - внутри библиотеки он сам зовёт "
@@ -96,13 +93,13 @@ def check_menu_reset_lcd(body: str, errors: list[str]) -> None:
         )
 
 
-# --- 3b. setupMenu(): lcd.begin(LCD_COLUMNS, LCD_ROWS) есть, lcd.init() убран ---------------
+# --- 3b. menu_start_lcd(): lcd.begin(LCD_COLUMNS, LCD_ROWS) есть, lcd.init() убран ---------------
 def check_setup_menu_lcd_init(body: str, errors: list[str]) -> None:
     if "lcd.begin(LCD_COLUMNS, LCD_ROWS)" not in body:
-        errors.append("setupMenu: нет lcd.begin(LCD_COLUMNS, LCD_ROWS)")
+        errors.append("menu_start_lcd: нет lcd.begin(LCD_COLUMNS, LCD_ROWS)")
     if "lcd.init()" in body:
         errors.append(
-            "setupMenu: остался lcd.init() - setupMenu() выполняется в setup() после "
+            "menu_start_lcd: остался lcd.init() - menu_start_lcd() выполняется в setup() после "
             "Wire.setClock(100000)/Wire.setTimeOut(10) из setup_wifi_stack_defaults(), а "
             "lcd.init() внутри библиотеки сам зовёт Wire.begin()/begin() и перебивает эти "
             "настройки плюс добавляет лишнюю задержку ~1 с"
@@ -179,12 +176,12 @@ def mutate_lcd_reset_deadline(body: str) -> str:
     mutated = mutated.replace(
         "if ((int32_t)(millis() - next_lcd_reset_ms) >= 0) {", "if (CurMin == 120) {"
     )
-    mutated = mutated.replace("next_lcd_reset_ms += LCD_RESET_PERIOD_MS;\n", "")
+    mutated = mutated.replace("next_lcd_reset_ms = millis() + LCD_RESET_PERIOD_MS;\n", "")
     return mutated
 
 
 def mutate_menu_reset_lcd(body: str) -> str:
-    return body.replace("lcd.begin(20, 4);", "lcd.begin(20, 4);\n    lcd.init();")
+    return body.replace("lcd.rebegin();", "lcd.init();")
 
 
 def mutate_setup_menu_lcd_init(body: str) -> str:
@@ -292,7 +289,7 @@ def main() -> int:
     mutation_cases = [
         ("lcd reset deadline (encoder_getvalue)", encoder_body, mutate_lcd_reset_deadline, check_lcd_reset_deadline),
         ("menu_reset_lcd no lcd.init()", menu_reset_lcd_body, mutate_menu_reset_lcd, check_menu_reset_lcd),
-        ("setupMenu no lcd.init()", setup_menu_body, mutate_setup_menu_lcd_init, check_setup_menu_lcd_init),
+        ("menu_start_lcd no lcd.init()", setup_menu_body, mutate_setup_menu_lcd_init, check_setup_menu_lcd_init),
         ("Wire.setClock/setTimeOut after Wire.begin", setup_wifi_body, mutate_wire_setup, check_wire_setup),
         ("mode_dispatch_alarm order in SysTicker", systicker_body, mutate_systicker_alarm_order, check_systicker_alarm_order),
         ("refresh_i2c_stepper_cache short lock timeout", cache_refresh_body, mutate_cache_refresh_timeout, check_cache_refresh_timeout),

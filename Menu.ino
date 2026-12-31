@@ -16,7 +16,7 @@ const char str_Progress[] PROGMEM = "Progress: ";
 const char str_Start[] PROGMEM = ">Start: ";
 const char str_Speed[] PROGMEM = ">Speed l/h: ";
 const char str_Pause[] PROGMEM = ">Pause: ";
-const char str_Reset_W[] PROGMEM = ">Reset withdrawal: ";
+const char str_Reset_W[] PROGMEM = ">Reset process";
 const char str_Get_Power[] PROGMEM = ">Get power ";
 const char str_Setup[] PROGMEM = "/Setup";
 const char str_IP[] PROGMEM = "IP: ";
@@ -26,12 +26,6 @@ const char str_Set_Water_T[] PROGMEM = "Set Water T: ";
 const char str_Set_Tank_T[] PROGMEM = "Set Tank T: ";
 const char str_Step_Ml[] PROGMEM = "^Step/ml: ";
 const char str_Calibrate[] PROGMEM = ">Calibrate: ";
-const char str_Program[] PROGMEM = "Prog>";
-const char str_Type[] PROGMEM = "^Type: ";
-const char str_Volume[] PROGMEM = "^Volume: ";
-const char str_Capacity[] PROGMEM = "^Capacity: ";
-const char str_Temp[] PROGMEM = "^Temp: ";
-const char str_Power[] PROGMEM = "^Power: ";
 const char str_Reset_WiFi[] PROGMEM = ">Reset WiFi";
 
 const char* get_calibrate_text();
@@ -45,8 +39,8 @@ const char* get_pause_text();
 const char* get_power_text();
 const char* get_ipstr();
 
-LiquidLine lql_back_line(0, 10, str_BACK);
-LiquidLine lql_time(0, 10, get_timestr);
+LiquidLine lql_back_line(0, 0, str_BACK);
+LiquidLine lql_time(0, 3, get_timestr);
 
 LiquidLine welcome_line1(0, 0, get_welcomeStr1);
 LiquidLine welcome_line2(0, 1, get_welcomeStr2);
@@ -69,13 +63,17 @@ LiquidLine lql_pump_speed(0, 1, str_Speed, ActualVolumePerHour);
 LiquidLine lql_pause(0, 2, str_Pause, get_pause_text);
 LiquidLine lql_reset(0, 3, str_Reset_W);
 LiquidScreen main_screen2(lql_start, lql_pump_speed, lql_pause, lql_reset);
+LiquidLine lql_beer_pause(0, 0, str_Pause, get_pause_text);
+LiquidLine lql_beer_reset(0, 1, str_Reset_W);
+LiquidScreen main_screen_beer(lql_beer_pause, lql_beer_reset, lql_time);
+LiquidLine lql_mode_reset(0, 0, str_Reset_W);
+LiquidScreen main_screen_reset(lql_mode_reset, lql_time);
 
 LiquidLine lql_get_power(0, 0, str_Get_Power, get_power_text);
 LiquidLine lql_setup(0, 1, str_Setup);
 LiquidLine lql_ip(0, 2, str_IP, get_ipstr);
 LiquidScreen main_screen4(lql_get_power, lql_setup, lql_ip, lql_time);
 
-LiquidScreen main_screen5(lql_tank_temp, lql_atm, lql_water_temp, lql_time);
 
 // [M2] Раньше здесь держался целый SetupEEPROM (492 байта постоянно в ОЗУ) ради 9 полей,
 // которые реально правит LCD-меню. Полный SetupEEPROM собирается на стеке только на время
@@ -112,6 +110,16 @@ struct MenuSetupFields {
   }
 };
 static MenuSetupFields menuSetupCandidate{};
+static uint16_t menuSetupOriginalStepperStepMl;
+
+// Учитываем калибровку из веба, пока на LCD открыты настройки.
+uint16_t menu_sync_stepper_step_ml() {
+  if (SamSetup.StepperStepMl != menuSetupOriginalStepperStepMl) {
+    menuSetupOriginalStepperStepMl = SamSetup.StepperStepMl;
+    menuSetupCandidate.StepperStepMl = SamSetup.StepperStepMl;
+  }
+  return menuSetupCandidate.StepperStepMl;
+}
 
 LiquidLine lql_setup_steam_temp(0, 0, str_Steam_T, menuSetupCandidate.DeltaSteamTemp);
 LiquidLine lql_setup_pipe_temp(0, 1, str_Pipe_T, menuSetupCandidate.DeltaPipeTemp);
@@ -125,37 +133,18 @@ LiquidLine lql_setup_set_water_temp(0, 2, str_Set_Water_T, menuSetupCandidate.Se
 LiquidLine lql_setup_set_tank_temp(0, 3, str_Set_Tank_T, menuSetupCandidate.SetTankTemp);
 LiquidScreen setup_set_temp_screen(lql_setup_set_steam_temp, lql_setup_set_pipe_temp, lql_setup_set_water_temp, lql_setup_set_tank_temp);
 
-LiquidLine lql_setup_stepper_stepper_step_ml(0, 0, str_Step_Ml, menuSetupCandidate.StepperStepMl);
+LiquidLine lql_setup_stepper_stepper_step_ml(0, 0, str_Step_Ml, menu_sync_stepper_step_ml);
 LiquidLine lql_setup_stepper_calibrate(0, 1, str_Calibrate, get_calibrate_text);
-LiquidLine lql_setup_stepper_program(0, 2, str_Program);
-LiquidScreen setup_stepper_settings(lql_setup_stepper_stepper_step_ml, lql_setup_stepper_calibrate, lql_setup_stepper_program, lql_time);
+LiquidScreen setup_stepper_settings(lql_setup_stepper_stepper_step_ml, lql_setup_stepper_calibrate, lql_time);
 
-LiquidLine lql_setup_program_WType(0, 0, str_Type, program[0].WType);
-LiquidLine lql_setup_program_Volume(0, 1, str_Volume, program[0].Volume);
-LiquidLine lql_setup_program_Speed(0, 2, str_Speed, program[0].Speed);
-LiquidLine lql_setup_program_capacity_num(0, 3, str_Capacity, program[0].capacity_num);
-LiquidLine lql_setup_program_Temp(0, 4, str_Temp, program[0].Temp);
-LiquidLine lql_setup_program_Power(0, 5, str_Power, program[0].Power);
-LiquidScreen setup_program_settings(lql_setup_program_WType, lql_setup_program_Volume, lql_setup_program_Speed, lql_setup_program_capacity_num);
+LiquidLine lql_setup_program_reset_wifi(0, 1, str_Reset_WiFi);
+LiquidScreen setup_back_screen(lql_back_line, lql_setup_program_reset_wifi, lql_time);
 
-LiquidLine lql_setup_program_reset_wifi(0, 0, str_Reset_WiFi);
-LiquidLine lql_setup_program_back_line(0, 1, str_BACK);
-LiquidScreen setup_program_back(lql_setup_program_reset_wifi, lql_setup_program_back_line, lql_time);
-
-LiquidScreen setup_back_screen(lql_back_line, lql_time);
-
-#define LCD_UPDATE_TIMEOUT 200
-
-// RAII-страж замка LCD/I2C: берёт xI2CSemaphore на LCD_UPDATE_TIMEOUT мс в
-// конструкторе, отдаёт в деструкторе. Если лок не взят - acquired остаётся
-// false и вызывающий код просто пропускает обновление экрана (прежнее
-// поведение сохранено). Забыть xSemaphoreGive здесь невозможно, а захват
-// виден tools/smoke_lock_order.py прямо в теле функции - слепой зоны для
-// вложенных замков больше нет.
+// Если шина занята, выводим кадр на следующем проходе loop().
 struct LcdLockGuard {
   bool acquired;
 
-  explicit LcdLockGuard(TickType_t timeout = (TickType_t)(LCD_UPDATE_TIMEOUT / portTICK_RATE_MS))
+  explicit LcdLockGuard(TickType_t timeout)
       : acquired(xSemaphoreTake(xI2CSemaphore, timeout) == pdTRUE) {}
   ~LcdLockGuard() { if (acquired) xSemaphoreGive(xI2CSemaphore); }
 
@@ -174,7 +163,7 @@ const char* get_startval_text(){
 }
 
 const char* get_pause_text(){
-  return pause_text_ptr;
+  return (PauseOn || beerManualPause) ? "Continue" : "Pause";
 }
 
 const char* get_timestr(){
@@ -207,53 +196,140 @@ const char* get_welcomeStr4(){
   return welcomeStr4;
 }
 
+// Все изменения LiquidMenu выполняет задача, запустившая setupMenu().
+// SysTicker может запрашивать сброс выделения и смену экрана во время действий.
+static TaskHandle_t menuOwner = nullptr;
+static portMUX_TYPE menuRequestMux = portMUX_INITIALIZER_UNLOCKED;
+static bool pendingFocusReset = false;
+static uint8_t pendingScreen = 0;
+static bool pendingRedraw = false;
+static bool pendingSelection = false;
+static bool lcdInitialized = false;
+static constexpr uint32_t LCD_SLEEP_MS = 5UL * 60 * 1000;
+static uint8_t pendingNavigation = MENU_NONE;
+
+static bool menu_on_owner() {
+  return menuOwner == nullptr || xTaskGetCurrentTaskHandle() == menuOwner;
+}
+
+static void menu_request_redraw() {
+  if (lcd_found && menu_on_owner()) pendingRedraw = true;
+}
+
 void reset_focus() {
-  LcdLockGuard lcdLock;
-  if (lcdLock) {
-    do {
-      main_menu1.switch_focus();
-    } while (main_menu1.is_callable(1));
+  if (!lcd_found) return;
+  if (lcdSleeping || !menu_on_owner()) {
+    portENTER_CRITICAL(&menuRequestMux);
+    pendingFocusReset = true;
+    portEXIT_CRITICAL(&menuRequestMux);
+    return;
   }
+  main_menu1.clear_focus();
+  pendingSelection = true;
+  menu_request_redraw();
 }
 
 void change_screen(LiquidScreen* screen) {
-  LcdLockGuard lcdLock;
-  if (lcdLock) main_menu1.change_screen(screen);
+  main_menu1.change_screen(screen, false);
+  pendingSelection = true;
+  menu_request_redraw();
 }
 
-void menu_update() {
-  LcdLockGuard lcdLock;
-  if (lcdLock) main_menu1.update();
-}
-
-void menu_softUpdate() {
-  LcdLockGuard lcdLock;
-  if (lcdLock) main_menu1.softUpdate();
-}
-
-static bool menu_scroll(int direction) {
+static bool menu_start_lcd() {
+  if (!lcd_found || lcdSleeping) return false;
+  if (lcdInitialized) return true;
   LcdLockGuard lcdLock(0);
   if (!lcdLock) return false;
-  if (direction > 0) main_menu1.next_screen();
-  else main_menu1.previous_screen();
+  lcd.begin(LCD_COLUMNS, LCD_ROWS);
+  lcd.backlight();
+  lcdInitialized = true;
   return true;
 }
 
-void menu_switch_focus() {
-  LcdLockGuard lcdLock;
-  if (lcdLock) main_menu1.switch_focus();
+// Поверх текущей страницы, чтобы после калибровки вернуть прежний выбор.
+static void menu_render() {
+  if (!web_calibration_active()) {
+    main_menu1.softUpdate();
+    return;
+  }
+  lcd.beginFrame();
+  lcd.setCursor(0, 0);
+  lcd.print("CALIBRATION  100 ml");
+  lcd.setCursor(0, 1);
+  if (webCalibrationAddress) {
+    lcd.print("I2C #");
+    lcd.print(webCalibrationAddress);
+    lcd.print(" ");
+    lcd.print(I2CPumpCmdSpeed);
+  } else {
+    lcd.print("Main ");
+    lcd.print(CurrrentStepperSpeed);
+  }
+  lcd.print(" step/s");
+  lcd.setCursor(0, 2);
+  lcd.print("Encoder: -10% / +10%");
+  lcd.setCursor(0, 3);
+  lcd.print("100 ml: PRESS to end");
+  lcd.endFrame();
 }
 
-void menu_reset_lcd() {
-  LcdLockGuard lcdLock;
-  if (lcdLock) {
-    // lcd.init() убран: внутри библиотеки он сам зовёт Wire.begin()/begin(),
-    // это вторая задержка ~1 с и сброс настроек шины, выставленных в setup().
-    lcd.begin(20, 4);
+void menu_softUpdate() {
+  if (!pendingRedraw || !menu_on_owner() || !menu_start_lcd()) return;
+  LcdLockGuard lcdLock(0);
+  if (!lcdLock) return;
+  pendingSelection = false;
+  pendingRedraw = false;
+  menu_render();
+}
+
+static void menu_navigate(uint8_t event) {
+  if (!menu_start_lcd()) {
+    if (lcd_found) pendingNavigation = event;
+    return;
+  }
+  LcdLockGuard lcdLock(0);
+  if (!lcdLock) {
+    pendingNavigation = event;
+    return;
+  }
+  pendingNavigation = MENU_NONE;
+  pendingSelection = false;
+  pendingRedraw = false;
+  if (event == MENU_RIGHT) main_menu1.next_screen();
+  else if (event == MENU_LEFT) main_menu1.previous_screen();
+  else main_menu1.switch_focus();
+}
+
+void menu_switch_focus() {
+  if (!lcd_found || lcdSleeping) return;
+  if (pendingNavigation != MENU_NONE) {
+    uint8_t event = MENU_CLICK;
+    xQueueSend(menuEvents, &event, 0);
+  } else {
+    menu_navigate(MENU_CLICK);
   }
 }
 
+bool menu_reset_lcd() {
+  if (!menu_start_lcd()) return false;
+  LcdLockGuard lcdLock(0);
+  if (!lcdLock) return false;
+  lcd.rebegin();
+  main_menu1.invalidate_glyphs();
+  pendingSelection = false;
+  pendingRedraw = false;
+  menu_render();
+  return true;
+}
+
 void set_menu_screen(uint8_t param) {
+  if (!lcd_found) return;
+  if (lcdSleeping || !menu_on_owner()) {
+    portENTER_CRITICAL(&menuRequestMux);
+    pendingScreen = param;
+    portEXIT_CRITICAL(&menuRequestMux);
+    return;
+  }
   switch (param) {
     case 1:  //меню установок
       setup_temp_screen.hide(false);
@@ -263,10 +339,9 @@ void set_menu_screen(uint8_t param) {
       main_screen.hide(true);
       main_screen1.hide(true);
       main_screen2.hide(true);
+      main_screen_beer.hide(true);
+      main_screen_reset.hide(true);
       main_screen4.hide(true);
-      main_screen5.hide(true);
-      setup_program_settings.hide(true);
-      setup_program_back.hide(true);
       change_screen(&setup_temp_screen);
       break;
     case 2:  //основное меню после включения колонны
@@ -274,13 +349,12 @@ void set_menu_screen(uint8_t param) {
       setup_temp_screen.hide(true);
       setup_stepper_settings.hide(true);
       setup_back_screen.hide(true);
-      setup_program_settings.hide(true);
-      setup_program_back.hide(true);
       main_screen.hide(false);
       main_screen1.hide(false);
-      main_screen2.hide(false);
+      main_screen2.hide(Samovar_Mode != SAMOVAR_RECTIFICATION_MODE);
+      main_screen_beer.hide(Samovar_Mode != SAMOVAR_BEER_MODE);
+      main_screen_reset.hide(Samovar_Mode == SAMOVAR_RECTIFICATION_MODE || Samovar_Mode == SAMOVAR_BEER_MODE);
       main_screen4.hide(false);
-      main_screen5.hide(true);
       change_screen(&main_screen);
       break;
     case 3:  //основное меню до включения колонны
@@ -288,34 +362,20 @@ void set_menu_screen(uint8_t param) {
       setup_temp_screen.hide(true);
       setup_stepper_settings.hide(true);
       setup_back_screen.hide(true);
-      setup_program_settings.hide(true);
-      setup_program_back.hide(true);
       main_screen.hide(false);
       main_screen1.hide(false);
       main_screen2.hide(true);
+      main_screen_beer.hide(true);
+      main_screen_reset.hide(true);
       main_screen4.hide(false);
-      main_screen5.hide(true);
       change_screen(&main_screen);
-      break;
-    case 4:  //меню установки программ
-      setup_set_temp_screen.hide(true);
-      setup_temp_screen.hide(true);
-      setup_stepper_settings.hide(true);
-      setup_back_screen.hide(true);
-      main_screen.hide(true);
-      main_screen1.hide(true);
-      main_screen2.hide(true);
-      main_screen4.hide(true);
-      main_screen5.hide(true);
-      setup_program_settings.hide(false);
-      setup_program_back.hide(false);
-      change_screen(&setup_program_settings);
       break;
   }
 }
 
 void menu_setup() {
   menuSetupCandidate.load_from(SamSetup);
+  menuSetupOriginalStepperStepMl = menuSetupCandidate.StepperStepMl;
   reset_focus();
   set_menu_screen(1);
   //menu.change_menu(setup_menu);
@@ -324,12 +384,13 @@ void menu_setup() {
 // Функция обратного вызова будет прикреплена к back_line.
 void setup_go_back() {
   reset_focus();
-  set_menu_screen(2);
+  set_menu_screen(PowerOn ? 2 : 3);
 
   // [M2] menuSetupCandidate хранит только 9 полей - полный кандидат для save_profile_nvs
   // и SamSetup собираем на стеке. [Осознанное изменение поведения] База берётся из ЖИВОГО
   // SamSetup в момент сохранения, а не из снимка на входе в меню - правки через веб,
   // сделанные пока открыто LCD-меню, больше не откатываются.
+  menu_sync_stepper_step_ml();
   SetupEEPROM profileCandidate = SamSetup;
   menuSetupCandidate.store_to(profileCandidate);
 
@@ -351,7 +412,8 @@ void setup_go_back() {
   //main_menu1.change_menu(main_menu);
 }
 
-void writeString(String Str, uint8_t num) {
+void writeString(String Str, uint8_t num, bool refresh) {
+  if (!lcd_found || lcdSleeping) return;
   switch (num) {
     case 1:
       copyStringSafe(welcomeStrArr1, Str);
@@ -366,10 +428,13 @@ void writeString(String Str, uint8_t num) {
       copyStringSafe(welcomeStrArr4, Str);
       break;
     case 0:
-      menu_update();
+      menu_request_redraw();
       break;
   }
-  menu_softUpdate();
+  if (refresh) {
+    menu_request_redraw();
+    menu_softUpdate();
+  }
 }
 
 void menu_pump_speed_up() {
@@ -433,22 +498,18 @@ void set_delta_set_tank_temp_down() {
 }
 
 void stepper_step_ml_up() {
-  menuSetupCandidate.StepperStepMl += 1 * multiplier;
+  menu_sync_stepper_step_ml();
+  if (menuSetupCandidate.StepperStepMl > UINT16_MAX - multiplier)
+    menuSetupCandidate.StepperStepMl = UINT16_MAX;
+  else
+    menuSetupCandidate.StepperStepMl += multiplier;
 }
 void stepper_step_ml_down() {
-  if (menuSetupCandidate.StepperStepMl > 0) {
-    menuSetupCandidate.StepperStepMl -= 1 * multiplier;
-  } else
+  menu_sync_stepper_step_ml();
+  if (menuSetupCandidate.StepperStepMl < multiplier)
     menuSetupCandidate.StepperStepMl = 0;
-}
-
-void menu_program() {
-  reset_focus();
-  set_menu_screen(4);
-}
-void menu_program_back() {
-  reset_focus();
-  set_menu_screen(1);
+  else
+    menuSetupCandidate.StepperStepMl -= multiplier;
 }
 
 void menu_reset_wifi() {
@@ -480,10 +541,8 @@ void menu_pause() {
   bool wasPaused = PauseOn || beerManualPause;
   if (wasPaused) {
     resume_from_pause();
-    pause_text_ptr = (char *)"Pause";
   } else {
     enter_manual_pause();
-    pause_text_ptr = (char *)"Continue";
   }
 }
 void menu_calibrate() {
@@ -504,6 +563,18 @@ void menu_calibrate() {
     stpspeed = STEPPER_MAX_SPEED;
   }
   pump_calibrate(stpspeed);
+}
+
+void menu_apply_calibration() {
+  menuSetupOriginalStepperStepMl = SamSetup.StepperStepMl;
+  menuSetupCandidate.StepperStepMl = SamSetup.StepperStepMl;
+}
+
+void menu_finish_calibration() {
+  startval = SAMOVAR_STARTVAL_IDLE;
+  calibrate_text_ptr = (char *)"Stop";
+  if (pump_calibrate(0) == PUMP_CALIBRATION_OK) menu_apply_calibration();
+  menu_switch_focus();
 }
 
 void menu_calibrate_down() {
@@ -582,7 +653,6 @@ void menu_samovar_start() {
   }
   copyStringSafe(startval_text_val, Str);
   reset_focus();
-  menu_update();
 }
 
 void samovar_reset() {
@@ -635,12 +705,8 @@ void samovar_reset() {
 }
 
 void setupMenu() {
-
-  // lcd.init() убран: внутри библиотеки он сам зовёт Wire.begin()/begin(),
-  // это вторая задержка ~1 с и сброс настроек шины, выставленных в setup().
-  lcd.begin(LCD_COLUMNS, LCD_ROWS);
-  lcd.backlight();
-  lcd.clear();
+  menuOwner = xTaskGetCurrentTaskHandle();
+  menu_start_lcd();
 
   lql_steam_temp.set_decimalPlaces(2);
   lql_setup_pipe_temp.set_decimalPlaces(2);
@@ -653,6 +719,10 @@ void setupMenu() {
   lql_start.attach_function(2, menu_samovar_start);
   lql_reset.attach_function(1, samovar_reset);
   lql_reset.attach_function(2, samovar_reset);
+  lql_beer_reset.attach_function(1, samovar_reset);
+  lql_beer_reset.attach_function(2, samovar_reset);
+  lql_mode_reset.attach_function(1, samovar_reset);
+  lql_mode_reset.attach_function(2, samovar_reset);
 
   lql_pump_speed.attach_function(1, menu_pump_speed_up);
   lql_pump_speed.attach_function(2, menu_pump_speed_down);
@@ -682,10 +752,6 @@ void setupMenu() {
   lql_setup_stepper_stepper_step_ml.attach_function(2, stepper_step_ml_down);
   lql_setup_stepper_calibrate.attach_function(1, menu_calibrate);
   lql_setup_stepper_calibrate.attach_function(2, menu_calibrate_down);
-  lql_setup_stepper_program.attach_function(1, menu_program);
-  lql_setup_stepper_program.attach_function(2, menu_program);
-  lql_setup_program_back_line.attach_function(1, menu_program_back);
-  lql_setup_program_back_line.attach_function(2, menu_program_back);
   lql_setup_program_reset_wifi.attach_function(1, menu_reset_wifi);
   lql_setup_program_reset_wifi.attach_function(2, menu_reset_wifi);
 
@@ -697,6 +763,8 @@ void setupMenu() {
 
   lql_pause.attach_function(1, menu_pause);
   lql_pause.attach_function(2, menu_pause);
+  lql_beer_pause.attach_function(1, menu_pause);
+  lql_beer_pause.attach_function(2, menu_pause);
 
 
 
@@ -710,6 +778,9 @@ void setupMenu() {
   lql_pump_speed.set_asProgmem(1);
   lql_pause.set_asProgmem(1);
   lql_reset.set_asProgmem(1);
+  lql_beer_pause.set_asProgmem(1);
+  lql_beer_reset.set_asProgmem(1);
+  lql_mode_reset.set_asProgmem(1);
   lql_get_power.set_asProgmem(1);
   lql_setup.set_asProgmem(1);
   lql_ip.set_asProgmem(1);
@@ -723,108 +794,193 @@ void setupMenu() {
   lql_setup_set_tank_temp.set_asProgmem(1);
   lql_setup_stepper_stepper_step_ml.set_asProgmem(1);
   lql_setup_stepper_calibrate.set_asProgmem(1);
-  lql_setup_stepper_program.set_asProgmem(1);
-  lql_setup_program_WType.set_asProgmem(1);
-  lql_setup_program_Volume.set_asProgmem(1);
-  lql_setup_program_Speed.set_asProgmem(1);
-  lql_setup_program_capacity_num.set_asProgmem(1);
-  lql_setup_program_Temp.set_asProgmem(1);
-  lql_setup_program_Power.set_asProgmem(1);
   lql_setup_program_reset_wifi.set_asProgmem(1);
-  lql_setup_program_back_line.set_asProgmem(1);
 
 
   main_menu1.add_screen(welcome_screen);
   main_menu1.add_screen(main_screen);
   main_menu1.add_screen(main_screen1);
   main_menu1.add_screen(main_screen2);
+  main_menu1.add_screen(main_screen_beer);
+  main_menu1.add_screen(main_screen_reset);
   main_menu1.add_screen(main_screen4);
-  main_menu1.add_screen(main_screen5);
 
   main_menu1.add_screen(setup_temp_screen);
   main_menu1.add_screen(setup_set_temp_screen);
   main_menu1.add_screen(setup_stepper_settings);
   main_menu1.add_screen(setup_back_screen);
-  main_menu1.add_screen(setup_program_settings);
-  main_menu1.add_screen(setup_program_back);
 
   set_menu_screen(3);
   change_screen(&welcome_screen);
 
-  menu_update();
   welcome_screen.hide(true);
 }
 
+static void menu_web_calibration_event(uint8_t event) {
+  const bool finish = event == MENU_CLICK;
+  const int8_t adjust = finish ? 0 : (event == MENU_RIGHT || event == MENU_RIGHT_HELD ? 1 : -1);
+  OperationError result;
+  if (webCalibrationAddress) {
+    PendingI2CCalCmd command{};
+    command.address = webCalibrationAddress;
+    command.is_finish = finish;
+    command.adjust = adjust;
+    result = execute_pending_i2c_calibration(command);
+  } else {
+    PendingLocalCalCmd command{};
+    command.is_finish = finish;
+    command.adjust = adjust;
+    result = execute_pending_local_calibration(command);
+  }
+  if (result != OPERATION_ERROR_NONE) {
+    SendMsg(String(TR(LOGIC_STATUS_CALIBRATION, "Калибровка")) + ": " + operation_error_code(result), WARNING_MSG);
+  }
+}
+
 void encoder_getvalue() {
-  // Пока шина занята, сохраняем переход и не забираем следующий поворот из очереди.
-  static int pendingScroll = 0;
-  if (pendingScroll) {
-    if (menu_scroll(pendingScroll)) pendingScroll = 0;
+  if (webCalibrationAddress != UINT8_MAX && !web_calibration_active()) {
+    webCalibrationAddress = UINT8_MAX;
+    // Оставшиеся повороты и нажатие относятся к завершённой калибровке.
+    xQueueReset(menuEvents);
+    if (lcd_found) {
+      pendingSelection = true;
+      menu_request_redraw();
+    }
+  }
+  // Уже запущенный насос должен управляться и при сбое дисплея.
+  uint8_t event = MENU_NONE;
+  const bool webCalibration = web_calibration_active();
+  static uint16_t displayedSpeed = 0;
+  if (webCalibration) {
+    if (xQueueReceive(menuEvents, &event, 0)) {
+      menu_web_calibration_event(event);
+      if (!web_calibration_active()) return;
+    }
+  }
+  if (!lcd_found) return;
+
+  static uint32_t next_lcd_reset_ms = LCD_RESET_PERIOD_MS;
+  static uint32_t lastInput = millis();
+  const uint32_t now = millis();
+  const bool calibration = webCalibration || startval == SAMOVAR_STARTVAL_CALIBRATION;
+  if (lcdSleeping) {
+    if (!lcdWakeRequested && !calibration) return;
+    lcdSleeping = false;
+    lcdWakeRequested = false;
+    lastInput = now;
+    next_lcd_reset_ms = now + LCD_RESET_PERIOD_MS;
+    pendingSelection = true;
+    menu_request_redraw();
+  }
+  if (calibration) lastInput = now;
+  if (webCalibration) {
+    const uint16_t speed = webCalibrationAddress ? I2CPumpCmdSpeed : CurrrentStepperSpeed;
+    if (displayedSpeed != speed) menu_request_redraw();
+    displayedSpeed = speed;
+  } else {
+    displayedSpeed = 0;
+  }
+  bool resetFocus;
+  uint8_t screen;
+  portENTER_CRITICAL(&menuRequestMux);
+  resetFocus = pendingFocusReset;
+  pendingFocusReset = false;
+  screen = pendingScreen;
+  pendingScreen = 0;
+  portEXIT_CRITICAL(&menuRequestMux);
+  if (resetFocus) reset_focus();
+  if (screen) set_menu_screen(screen);
+
+  const bool calibrating = !webCalibration && startval == SAMOVAR_STARTVAL_CALIBRATION;
+  if (calibrating && xQueueReceive(menuEvents, &event, 0)) {
+    if (event == MENU_RIGHT || event == MENU_RIGHT_HELD) menu_calibrate();
+    else if (event == MENU_LEFT || event == MENU_LEFT_HELD) menu_calibrate_down();
+    else if (event == MENU_CLICK) menu_finish_calibration();
     return;
   }
-  tick_encoder_turns();
-  bool updscreen = true;
-
-  // Check all the buttons
-  if (encoder.isRight()) {
-    multiplier = 1;
-    //Если калибровка - энкодером регулируем скорость шагового двигателя
-    if (startval == SAMOVAR_STARTVAL_CALIBRATION) {
-      menu_calibrate();
-      return;
+  // После сбоя сначала показываем текущий выбор. Повторяем вывод в обычном
+  // секундном ритме, не выполняя повороты по невидимому пункту.
+  if (!lcd.transferOk()) {
+    CurMin = millis() / 1000;
+    if (OldMin != CurMin) {
+      menu_request_redraw();
+      OldMin = CurMin;
     }
+    menu_softUpdate();
+    return;
+  }
+  if (now - lastInput >= LCD_SLEEP_MS && pendingNavigation == MENU_NONE &&
+      !uxQueueMessagesWaiting(menuEvents) && menu_start_lcd()) {
+    LcdLockGuard lcdLock(0);
+    if (!lcdLock) return;
+    lcdSleeping = true;
+    lcd.beginFrame();
+    lcd.setCursor(3, 1);
+    lcd.print("press enc btn");
+    lcd.setCursor(5, 2);
+    lcd.print("or rotate");
+    lcd.endFrame();
+    if (!lcd.transferOk()) lcdSleeping = false;
+    return;
+  }
+  // Смену экрана или сброс выбора показываем до следующего поворота.
+  // Правки числа можно продолжать, пока шина занята.
+  if (pendingSelection) {
+    menu_softUpdate();
+    return;
+  }
+  // При занятом дисплее повторяем только переход, без повторного вызова действий.
+  if (!webCalibration && pendingNavigation != MENU_NONE) {
+    menu_navigate(pendingNavigation);
+    return;
+  }
+  if ((int32_t)(millis() - next_lcd_reset_ms) >= 0) {
+    if (menu_reset_lcd()) {
+      next_lcd_reset_ms = millis() + LCD_RESET_PERIOD_MS;
+      OldMin = millis() / 1000;
+    }
+    return;
+  }
+  if (!menu_start_lcd()) return;
+  if (webCalibration) {
+    menu_softUpdate();
+    return;
+  }
+  if (!calibrating && xQueueReceive(menuEvents, &event, 0)) lastInput = now;
+  if (event == MENU_RIGHT) {
+    multiplier = 1;
     if (!main_menu1.is_callable(1)) {
-      updscreen = false;
-      if (!menu_scroll(1)) pendingScroll = 1;
+      menu_navigate(event);
     } else {
-      updscreen = false;
-      main_menu1.call_function(1);
+      main_menu1.call_function(1, false);
+      menu_request_redraw();
       vTaskDelay(5 / portTICK_PERIOD_MS);
     }
-  } else if (encoder.isLeft()) {
+  } else if (event == MENU_LEFT) {
     multiplier = 1;
-    //Если калибровка - энкодером регулируем скорость шагового двигателя
-    if (startval == SAMOVAR_STARTVAL_CALIBRATION) {
-      menu_calibrate_down();
-      return;
-    }
     if (!main_menu1.is_callable(2)) {
-      updscreen = false;
-      if (!menu_scroll(-1)) pendingScroll = -1;
+      menu_navigate(event);
     } else {
-      updscreen = false;
-      main_menu1.call_function(2);
+      main_menu1.call_function(2, false);
+      menu_request_redraw();
       vTaskDelay(5 / portTICK_PERIOD_MS);
     }
-  } else if (encoder.isRightH()) {
+  } else if (event == MENU_RIGHT_HELD) {
     multiplier = 10;
-    updscreen = false;
-    main_menu1.call_function(1);
-  } else if (encoder.isLeftH()) {
+    main_menu1.call_function(1, false);
+    menu_request_redraw();
+  } else if (event == MENU_LEFT_HELD) {
     multiplier = 10;
-    updscreen = false;
-    main_menu1.call_function(2);
-  } else if (encoder.isClick()) {
-    //Выход из режима калибровки - нажатие на кнопку.
-    if (startval == SAMOVAR_STARTVAL_CALIBRATION) {
-      startval = SAMOVAR_STARTVAL_IDLE;
-      menu_calibrate();
-    }
-    updscreen = false;
+    main_menu1.call_function(2, false);
+    menu_request_redraw();
+  } else if (event == MENU_CLICK) {
     menu_switch_focus();
   }
 
-  CurMin = (millis() / 1000);
+  CurMin = millis() / 1000;
   if (OldMin != CurMin) {
-    //периодически инициализируем дисплей, так как он может слетать из-за рассинхронизации I2C
-    static uint32_t next_lcd_reset_ms = LCD_RESET_PERIOD_MS;
-    if ((int32_t)(millis() - next_lcd_reset_ms) >= 0) {
-      menu_reset_lcd();
-      next_lcd_reset_ms += LCD_RESET_PERIOD_MS;
-    }
-
-    if (updscreen) menu_softUpdate();
-
+    if (event == MENU_NONE) menu_request_redraw();
     OldMin = CurMin;
   }
+  if (pendingRedraw) menu_softUpdate();
 }

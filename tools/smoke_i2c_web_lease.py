@@ -42,6 +42,9 @@ struct I2CStepperDevice { bool present; I2CStepperStatus status; };
 static volatile uint32_t i2cStepperWebLeaseMs[I2CSTEPPER_DEVICE_COUNT] = {};
 static volatile bool i2cStepperWebLeaseActive[I2CSTEPPER_DEVICE_COUNT] = {};
 static I2CStepperDevice i2cSteppers[I2CSTEPPER_DEVICE_COUNT] = {};
+uint8_t webCalibrationAddress = 2;
+bool I2CPumpCalibrating = true;
+uint32_t I2CPumpCmdSpeed = 900;
 static uint32_t fakeMillis = 0;
 static uint32_t stopCalls = 0;
 static bool stopSucceeds = true;
@@ -80,6 +83,7 @@ int main() {
   tick_i2c_stepper_web_lease();
   check(stopCalls == 1 && !i2cStepperWebLeaseActive[1] && i2cStepperWebLeaseActive[3],
         "expired lease must STOP only its address");
+  check(!I2CPumpCalibrating && !I2CPumpCmdSpeed, "clear LCD calibration after lease stop");
   i2c_stepper_web_lease_clear(4);
   fakeMillis = 7000;
   i2c_stepper_web_lease_begin(2);
@@ -121,6 +125,11 @@ int main() {
   tick_i2c_stepper_web_lease();
   check(stopCalls == 3 && !i2cStepperWebLeaseActive[1],
         "wraparound past 6000 ms must expire and stop leased device");
+  I2CPumpCalibrating = true;
+  i2c_stepper_web_lease_begin(2);
+  i2cSteppers[1].status.status = 0;
+  tick_i2c_stepper_web_lease();
+  check(!I2CPumpCalibrating && stopCalls == 3, "stop on Nano must clear LCD while browser is still open");
   return failures ? 1 : 0;
 }
 '''

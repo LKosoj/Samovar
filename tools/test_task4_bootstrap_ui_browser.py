@@ -60,6 +60,8 @@ BROWSER_TEST = r'''async page => {
     })});
   });
   await page.route("**/data.csv", route => route.fulfill({status:200, contentType:"text/csv", body:""}));
+  await page.route("**/calibration-state", route => route.fulfill({status:200, contentType:"application/json",
+    body:JSON.stringify({running:true, address:0, speed:2400, stepsPerMl:654})}));
   await page.route("**/i2cstepper?address=2", route => route.fulfill({
     status:200, contentType:"application/json", body:JSON.stringify({
       devices:[{address:2,present:true}], selected:{address:2,present:true,

@@ -18,7 +18,7 @@ SOURCE_PATH = ROOT / "Samovar.ino"
 
 def extract_button_parts(source: str) -> tuple[str, str, str, str, str]:
     loop_body = strip_cpp_comments(extract_function_body(source, "void loop()"))
-    button_start = loop_body.find("\n  btn.tick();")
+    button_start = loop_body.find("\n  bool mainButtonHeld = false;")
     if button_start < 0:
         raise ValueError("loop(): обработчик основной кнопки не найден")
     button_start += 3
@@ -65,9 +65,8 @@ def validate_source(source: str) -> list[str]:
         "loop() button events",
         button_block,
         [
-            "btn.tick();",
-            "const bool mainButtonHeld = btn.isHolded();",
-            "const bool mainButtonClicked = btn.isClick();",
+            "bool mainButtonHeld = false;",
+            "const bool mainButtonClicked = xQueueReceive(mainButtonEvents, &mainButtonHeld, 0) && !mainButtonHeld;",
             "if (!mode_switch_in_progress())",
             "if (Samovar_Mode == SAMOVAR_RECTIFICATION_MODE)",
             "} else if (mainButtonHeld) {",
@@ -173,8 +172,10 @@ void resume_from_pause() {
   PauseOn = false;
 }
 
-void menu_calibrate() {
+void menu_finish_calibration() {
+  startval = SAMOVAR_STARTVAL_IDLE;
   calibrateCalls++;
+  menuFocusCalls++;
 }
 
 void menu_switch_focus() {
@@ -349,7 +350,7 @@ def main() -> int:
             return 1
 
     loop_body = strip_cpp_comments(extract_function_body(source, "void loop()"))
-    button_start = loop_body.find("\n  btn.tick();") + 3
+    button_start = loop_body.find("\n  bool mainButtonHeld = false;") + 3
     button_end = loop_body.find("#endif", button_start)
     button_block = loop_body[button_start:button_end]
     rect_body, _ = extract_braced_block_after(

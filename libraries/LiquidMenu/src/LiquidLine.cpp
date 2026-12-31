@@ -228,9 +228,9 @@ void LiquidLine::print_variable(DisplayClass *p_liquidCrystal, uint8_t number) {
 
 		case DataType::PROG_CONST_CHAR_PTR: {
 			const char* variable = reinterpret_cast<const char*>(_variable[number]);
-			volatile const int len = strlen_P(variable);
-			char buffer[len];
-			for (uint8_t i = 0; i < len; i++) {
+			const size_t len = strlen_P(variable);
+			char buffer[len + 1];
+			for (size_t i = 0; i < len; i++) {
 				buffer[i] = pgm_read_byte_near(variable + i);
 			}
 			buffer[len] = '\0';

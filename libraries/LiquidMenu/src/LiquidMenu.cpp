@@ -93,7 +93,6 @@ LiquidScreen* LiquidMenu::get_currentScreen() const {
 }
 
 void LiquidMenu::next_screen() {
-  _p_liquidCrystal->clear();
   do {
     if (_currentScreen < _screenCount - 1)  {
       _currentScreen++;
@@ -114,7 +113,6 @@ void LiquidMenu::operator++(int) {
 }
 
 void LiquidMenu::previous_screen() {
-  _p_liquidCrystal->clear();
   do {
     if (_currentScreen > 0) {
       _currentScreen--;
@@ -136,8 +134,7 @@ void LiquidMenu::operator--(int) {
 
 bool LiquidMenu::change_screen(uint8_t number) {
   uint8_t index = number - 1;
-  if (index <= _screenCount) {
-    _p_liquidCrystal->clear();
+  if (index < _screenCount) {
     _currentScreen = index;
     update();
     DEBUG(F("Switched to screen ("));
@@ -149,17 +146,13 @@ bool LiquidMenu::change_screen(uint8_t number) {
   }
 }
 
-bool LiquidMenu::change_screen(LiquidScreen *p_liquidScreen) {
-  // _p_liquidMenu[_currentMenu]->_p_liquidCrystal->clear();
+bool LiquidMenu::change_screen(LiquidScreen *p_liquidScreen, bool refresh) {
   for (uint8_t s = 0; s < _screenCount; s++) {
-    _p_liquidCrystal->clear();
     if (p_liquidScreen == _p_liquidScreen[s]) {
-    // if (reinterpret_cast<uintptr_t>(&p_liquidScreen) == reinterpret_cast<uintptr_t>(&(*_p_liquidScreen[s]))) {
       _currentScreen = s;
-      update();
+      if (refresh) update();
       DEBUG(F("Switched to screen ("));
       DEBUG(_currentScreen); DEBUGLN(F(")"));
-      update();
       return true;
     }
   }
@@ -176,9 +169,12 @@ bool LiquidMenu::operator=(LiquidScreen *p_liquidScreen) {
 }
 
 void LiquidMenu::switch_focus(bool forward) {
-  _p_liquidCrystal->clear();
   _p_liquidScreen[_currentScreen]->switch_focus(forward);
   update();
+}
+
+void LiquidMenu::clear_focus() {
+  _p_liquidScreen[_currentScreen]->_focus = _p_liquidScreen[_currentScreen]->_lineCount;
 }
 
 bool LiquidMenu::set_focusedLine(uint8_t lineIndex) {
@@ -246,7 +242,9 @@ bool LiquidMenu::call_function(uint8_t number, bool refresh) const {
 }
 
 void LiquidMenu::update() const {
+#if defined(__AVR__)
   _p_liquidCrystal->clear();
+#endif
   softUpdate();
 }
 
@@ -258,12 +256,22 @@ void LiquidMenu::softUpdate() const {
    * Will be removed for version 2.0.0 when `LiquidMenu::init()` will
    * become mandatory.
    */
+#if defined(__AVR__)
   static bool firstRun = true;
-  if (firstRun) {
+  if (firstRun || _glyphsInvalid) {
     firstRun = false;
+    _glyphsInvalid = false;
+#else
+  if (!_p_liquidCrystal->prepareFrame()) return;
+  if (!_p_liquidCrystal->glyphsValid()) {
+#endif
     _p_liquidCrystal->createChar(15, glyph::rightFocus);
     _p_liquidCrystal->createChar(14, glyph::leftFocus);
     _p_liquidCrystal->createChar(13, glyph::customFocus);
+#if !defined(__AVR__)
+    _p_liquidCrystal->validateGlyphs();
+    if (!_p_liquidCrystal->glyphsValid()) return;
+#endif
   }
 
   DEBUGLN(F("Updating the LCD"));
@@ -272,11 +280,25 @@ void LiquidMenu::softUpdate() const {
   }
   DEBUGLN();
   DEBUG(F("|Screen ")); DEBUGLN(_currentScreen);
+#if !defined(__AVR__)
+  _p_liquidCrystal->beginFrame();
+#endif
   _p_liquidScreen[_currentScreen]->print(_p_liquidCrystal);
+#if !defined(__AVR__)
+  _p_liquidCrystal->endFrame();
+#endif
   for (uint8_t b = 0; b < DIVISION_LINE_LENGTH; b++) {
     DEBUG(F("-"));
   }
   DEBUGLN("\n");
+}
+
+void LiquidMenu::invalidate_glyphs() {
+#if defined(__AVR__)
+  _glyphsInvalid = true;
+#else
+  _p_liquidCrystal->invalidateGlyphs();
+#endif
 }
 
 void LiquidMenu::init() const {

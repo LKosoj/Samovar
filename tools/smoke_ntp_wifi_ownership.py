@@ -212,6 +212,7 @@ uint32_t millis() {{ return fakeMillis++; }}
 static uint32_t ntpSnapshotEpoch = 0;
 static uint32_t ntpSnapshotMillis = 0;
 static char tst[32] = {{}};
+static bool lcd_found = true, lcdSleeping = false;
 static String Crt;
 static String StrCrt;
 static bool runtime_state_lock(unsigned long) {{ return true; }}
@@ -317,6 +318,17 @@ int main() {{
          "tick must publish StrCrt from snapshot time and uptime");
   expect(std::string(tst) == "00:00:00   00:00:00",
          "tick must publish tst from snapshot time and uptime");
+  lcdSleeping = true;
+  fakeMillis = 2000;
+  tick_update_clock_strings();
+  expect(StrCrt == "00:00:02     00:00:02" && std::string(tst) == "00:00:00   00:00:00",
+         "sleeping LCD must skip its string without freezing web time");
+  lcdSleeping = false;
+  lcd_found = false;
+  fakeMillis = 4000;
+  tick_update_clock_strings();
+  expect(StrCrt == "00:00:04     00:00:04" && std::string(tst) == "00:00:00   00:00:00",
+         "absent LCD must skip its string without freezing web time");
   return 0;
 }}
 """

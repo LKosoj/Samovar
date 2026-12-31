@@ -122,6 +122,10 @@ BROWSER_TEST = r'''async page => {
   await page.route("**/ajax?messageCursor=*", route => route.fulfill({
     status: 200, contentType: "application/json", body: JSON.stringify(ajaxFixture)
   }));
+  let calibrationState = {running:true, address:0, speed:1000, stepsPerMl:100};
+  await page.route("**/calibration-state", route => route.fulfill({
+    status:200, contentType:"application/json", body:JSON.stringify(calibrationState)
+  }));
   await page.route("**/ajax_col_params?*", route => route.fulfill({
     status: 200, contentType: "application/json", body: JSON.stringify(columnFixture)
   }));
@@ -136,6 +140,7 @@ BROWSER_TEST = r'''async page => {
     }
   }
   await page.route("**/i2cstepper?address=2", route => fulfillI2cRoute(route, i2cPayload));
+  await page.route("**/i2cstepper?address=2&cmd=lease", route => route.fulfill({status:200, body:"OK"}));
 
   async function stopI2cPolling() {
     try {
@@ -797,6 +802,74 @@ BROWSER_TEST = r'''async page => {
     }
   }
 
+  async function testCalibrationControls() {
+    for (const address of [0, 2]) {
+      scenario = "calibrate-controls-" + address;
+      calibrationState = {running:true, address, speed:1000, stepsPerMl:100};
+      await page.goto(baseUrl + "/calibrate.htm" + (address ? "?address=2" : ""), {waitUntil:"load"});
+      await page.waitForFunction(() => document.getElementById("kstepperspd").value === "1000");
+      await installRecorder("/calibrate", "calibrate");
+      await page.evaluate(() => { document.getElementById('kstepperspd').value = '1000'; });
+      await page.evaluate(() => calibrate());
+      calibrationState.speed = 1100;
+      await page.click('#speed-up');
+      await page.waitForFunction(() => document.getElementById('kstepperspd').value === '1100' && !calibrationInFlight);
+      const state = await page.evaluate(() => ({
+        urls:window.__numericRequests.map(x => x.url),
+        speed:document.getElementById('kstepperspd').value,
+        operations:window.__numericOperationRequests.length
+      }));
+      const pump = address ? 'address=2' : 'pump=local';
+      if (!state.urls[0].includes(pump + '&stpstep=1000&start=1') ||
+          state.urls[1] !== '/calibrate?' + pump + '&adjust=up' || state.speed !== '1100' || state.operations !== 2)
+        throw new Error('calibration adjustment: ' + JSON.stringify(state));
+      calibrationState.speed = 990;
+      await page.waitForFunction(() => document.getElementById('kstepperspd').value === '990');
+      await page.click('#speed-down');
+      await page.waitForFunction(() => !calibrationInFlight);
+      const down = await page.evaluate(() => window.__numericRequests.at(-1).url);
+      if (down !== '/calibrate?' + pump + '&adjust=down') throw new Error('adjust down: ' + down);
+      calibrationState = {running:false, address, speed:0, stepsPerMl:123};
+      if (address) i2cPayload.selected.config.stepsPerMl = 54321;
+      await page.waitForFunction(expected => !calibrationRunning &&
+        document.getElementById('stepperstepml').value === expected,
+        address ? '54321' : '12300');
+      const ended = await page.evaluate(() => document.getElementById('speed-up').disabled &&
+        document.getElementById('calibrateid').value === 'Начать калибровку');
+      if (!ended) throw new Error('encoder finish controls');
+    }
+    calibrationState = {running:true, address:2, speed:1350, stepsPerMl:100};
+    await page.route('**/ui-bootstrap', async route => {
+      const response = await route.fetch();
+      const body = await response.json();
+      body.calibrationRunning = true;
+      await route.fulfill({response, json:body});
+    });
+    await page.goto(baseUrl + '/calibrate.htm?address=2', {waitUntil:'load'});
+    await page.waitForFunction(() => calibrationRunning && !otherPumpRunning &&
+      document.getElementById('kstepperspd').value === '1350' &&
+      !document.getElementById('speed-up').disabled);
+    await page.unroute('**/ui-bootstrap');
+    calibrationState = {running:true, address:2, speed:800, stepsPerMl:100};
+    await page.route('**/ui-bootstrap', async route => {
+      const response = await route.fetch();
+      const body = await response.json();
+      body.calibrationRunning = true;
+      await route.fulfill({response, json:body});
+    });
+    await page.goto(baseUrl + '/calibrate.htm', {waitUntil:'load'});
+    await page.waitForFunction(() => otherPumpRunning);
+    const blocked = await page.evaluate(async () => ({
+      button:document.getElementById('calibrateid').disabled,
+      up:document.getElementById('speed-up').disabled,
+      save:document.getElementById('save').disabled,
+      result:await calibrate()
+    }));
+    if (!blocked.button || !blocked.up || !blocked.save || blocked.result !== false)
+      throw new Error('other pump controls: ' + JSON.stringify(blocked));
+    await page.unroute('**/ui-bootstrap');
+  }
+
   async function testI2cStepper() {
     await installRecorder("/i2cstepper", "json");
     const result = await page.evaluate(async () => {
@@ -953,6 +1026,7 @@ BROWSER_TEST = r'''async page => {
   await testInvalidProgramHeater();
   await testHydratedCalibration();
   await testExternalCalibration();
+  await testCalibrationControls();
   await page.unrouteAll({ behavior: "ignoreErrors" });
   if (covered.length !== 36) throw new Error("expected 36 page checks, got " + covered.length);
   if (lifecycleEvents.length) throw new Error(lifecycleEvents.join("\n"));

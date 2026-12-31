@@ -2,13 +2,21 @@
 
 #include "LiquidCrystal_I2C.h"
 #include <inttypes.h>
+#include <string.h>
 #if defined(ARDUINO) && ARDUINO >= 100
 
 #include "Arduino.h"
 
 #define printIIC(args)	Wire.write(args)
 inline size_t LiquidCrystal_I2C::write(uint8_t value) {
-	send(value, Rs);
+	if (_inFrame) {
+		if (_frameRow < _rows && _frameRow < 4 && _frameCol < _cols && _frameCol < 20)
+			_frame[_frameRow][_frameCol] = value;
+		if (_frameCol < 65535) _frameCol++;
+	} else {
+		_frameValid = false;
+		send(value, Rs);
+	}
 	return 1;
 }
 
@@ -17,7 +25,14 @@ inline size_t LiquidCrystal_I2C::write(uint8_t value) {
 
 #define printIIC(args)	Wire.send(args)
 inline void LiquidCrystal_I2C::write(uint8_t value) {
-	send(value, Rs);
+	if (_inFrame) {
+		if (_frameRow < _rows && _frameRow < 4 && _frameCol < _cols && _frameCol < 20)
+			_frame[_frameRow][_frameCol] = value;
+		if (_frameCol < 65535) _frameCol++;
+	} else {
+		_frameValid = false;
+		send(value, Rs);
+	}
 }
 
 #endif
@@ -80,6 +95,21 @@ void LiquidCrystal_I2C::init_priv(uint8_t sda, uint8_t scl)
 }
 
 void LiquidCrystal_I2C::begin(uint8_t cols, uint8_t lines, uint8_t dotsize) {
+	begin_impl(cols, lines, dotsize, true);
+}
+
+void LiquidCrystal_I2C::rebegin() {
+	begin_impl(_cols, _rows, _dotsize, false);
+}
+
+void LiquidCrystal_I2C::begin_impl(uint8_t cols, uint8_t lines, uint8_t dotsize, bool cold) {
+	_transferOk = true;
+	_cols = cols;
+	_rows = lines;
+	_dotsize = dotsize;
+	_frameValid = false;
+	_glyphsValid = false;
+	_inFrame = false;
 	if (lines > 1) {
 		_displayfunction |= LCD_2LINE;
 	}
@@ -93,11 +123,11 @@ void LiquidCrystal_I2C::begin(uint8_t cols, uint8_t lines, uint8_t dotsize) {
 	// SEE PAGE 45/46 FOR INITIALIZATION SPECIFICATION!
 	// according to datasheet, we need at least 40ms after power rises above 2.7V
 	// before sending commands. Arduino can turn on way befer 4.5V so we'll wait 50
-	delay(50); 
+	if (cold) delay(50);
 
 	// Now we pull both RS and R/W low to begin commands
 	expanderWrite(_backlightval);	// reset expanderand turn backlight off (Bit 8 =1)
-	delay(1000);
+	if (cold) delay(1000);
 
 	//put the LCD into 4 bit mode
 	// this is according to the hitachi HD44780 datasheet
@@ -138,6 +168,48 @@ void LiquidCrystal_I2C::begin(uint8_t cols, uint8_t lines, uint8_t dotsize) {
 	home();
 }
 
+bool LiquidCrystal_I2C::prepareFrame() {
+	if (!_transferOk) rebegin();
+	return _transferOk;
+}
+
+void LiquidCrystal_I2C::beginFrame() {
+	prepareFrame();
+	memset(_frame, ' ', sizeof(_frame));
+	_frameCol = 0;
+	_frameRow = 0;
+	_inFrame = true;
+}
+
+void LiquidCrystal_I2C::endFrame() {
+	if (!_inFrame) return;
+	_inFrame = false;
+	if (!_transferOk) return;
+	const uint8_t row_offsets[] = { 0x00, 0x40, 0x14, 0x54 };
+	uint8_t rows = _rows < 4 ? _rows : 4;
+	uint8_t cols = _cols < 20 ? _cols : 20;
+	for (uint8_t row = 0; row < rows && _transferOk; row++) {
+		uint8_t col = 0;
+		while (col < cols && _transferOk) {
+			if (_frameValid && _frame[row][col] == _shown[row][col]) {
+				col++;
+				continue;
+			}
+			send(LCD_SETDDRAMADDR | (col + row_offsets[row]), 0);
+			if (!_transferOk) break;
+			do {
+				send(_frame[row][col++], Rs);
+			} while (_transferOk && col < cols && (!_frameValid || _frame[row][col] != _shown[row][col]));
+		}
+	}
+	if (_transferOk) {
+		memcpy(_shown, _frame, sizeof(_shown));
+		_frameValid = true;
+	} else {
+		_frameValid = false;
+	}
+}
+
 /********** high level commands, for the user! */
 void LiquidCrystal_I2C::clear(){
 	command(LCD_CLEARDISPLAY); // clear display, set cursor position to zero
@@ -151,6 +223,11 @@ void LiquidCrystal_I2C::home(){
 }
 
 void LiquidCrystal_I2C::setCursor(uint8_t col, uint8_t row){
+	if (_inFrame) {
+		_frameCol = col;
+		_frameRow = row;
+		return;
+	}
 	int row_offsets[] = { 0x00, 0x40, 0x14, 0x54 };
 	if ( row > _numlines ) {
 		row = _numlines-1; // we count rows starting w/0
@@ -228,6 +305,7 @@ void LiquidCrystal_I2C::createChar(uint8_t location, uint8_t charmap[]) {
 	for (int i=0; i<8; i++) {
 		write(charmap[i]);
 	}
+	if (!_transferOk) _glyphsValid = false;
 }
 
 //createChar with PROGMEM input
@@ -237,6 +315,7 @@ void LiquidCrystal_I2C::createChar(uint8_t location, const char *charmap) {
 	for (int i=0; i<8; i++) {
 			write(pgm_read_byte_near(charmap++));
 	}
+	if (!_transferOk) _glyphsValid = false;
 }
 
 // Turn the (optional) backlight off/on
@@ -255,6 +334,7 @@ void LiquidCrystal_I2C::backlight(void) {
 /*********** mid level commands, for sending data/cmds */
 
 inline void LiquidCrystal_I2C::command(uint8_t value) {
+	_frameValid = false;
 	send(value, 0);
 }
 
@@ -275,9 +355,14 @@ void LiquidCrystal_I2C::write4bits(uint8_t value) {
 }
 
 void LiquidCrystal_I2C::expanderWrite(uint8_t _data){
+	if (!_transferOk) return;
 	Wire.beginTransmission(_Addr);
+#if defined(ARDUINO) && ARDUINO >= 100
+	if (printIIC((int)(_data) | _backlightval) != 1) _transferOk = false;
+#else
 	printIIC((int)(_data) | _backlightval);
-	Wire.endTransmission();
+#endif
+	if (Wire.endTransmission() != 0) _transferOk = false;
 }
 
 void LiquidCrystal_I2C::pulseEnable(uint8_t _data){

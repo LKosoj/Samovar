@@ -82,7 +82,7 @@ function render(vars) {
 
 async function makeEnv(vars, fetchImpl) {
   const elements = {};
-  for (const id of ["calibrateid", "pump_type", "i2c_pump_hint", "kstepperspd", "stepperstepml", "save", "request_error"]) {
+  for (const id of ["calibrateid", "speed-down", "speed-up", "pump_type", "i2c_pump_hint", "kstepperspd", "stepperstepml", "save", "request_error"]) {
     elements[id] = makeElement(id);
   }
   elements.pump_type.value = "local";
@@ -225,13 +225,18 @@ async function scenarioNonMultipleOfHundredIsRejectedLocally() {
 }
 
 async function scenarioSavingIsBlockedWhileCalibrating() {
-  const fetchImpl = makeFetch(accepted);
+  const fetchImpl = makeFetch(function (url) {
+    if (url === '/calibration-state') return {ok:true, json:async function () {
+      return {running:true, address:0, speed:800, stepsPerMl:25};
+    }};
+    return accepted();
+  });
   const env = await makeEnv(Object.assign({}, BASE, { CalibrationRunning: 1, CalibrationPump: "local" }), fetchImpl);
   check(env.elements.save.disabled === true,
     "the save control must be disabled while a calibration is running");
   const ok = await env.submit();
   check(ok === false, "submitting during a calibration must be refused");
-  check(fetchImpl.calls.length === 0,
+  check(fetchImpl.calls.filter(function (c) { return c.url === '/save'; }).length === 0,
     "the calibration finish persists its own result; a concurrent save would race it");
 }
 
